@@ -876,3 +876,175 @@ def test_corruption_and_unknown_revision_are_preserved(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="повреждена"):
         create_app(load_local_keys(settings), setup_token=TOKEN)
     assert path.read_bytes() == b"synthetic damaged database"
+
+
+def _windows_error(code: int) -> PermissionError:
+    error = PermissionError("synthetic windows error")
+    error.winerror = code  # type: ignore[attr-defined]
+    return error
+
+
+def test_copy_profile_retries_transient_windows_publish_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = load_settings(profile_env(tmp_path / "working"))
+    create_app(settings).extensions["chimera.db"].dispose()
+    real_rename = Path.rename
+    attempts: list[Path] = []
+    delays: list[float] = []
+
+    def flaky_rename(source: Path, target: Path) -> None:
+        attempts.append(target)
+        if len(attempts) == 1:
+            raise _windows_error(5)
+        if len(attempts) == 2:
+            raise _windows_error(32)
+        real_rename(source, target)
+
+    monkeypatch.setattr(local_backup, "_is_windows", lambda: True)
+    monkeypatch.setattr(local_backup, "sleep", delays.append)
+    monkeypatch.setattr(local_backup, "_rename_dir", flaky_rename)
+    with own_local_profile(settings):
+        archive = copy_profile(settings)
+    assert len(attempts) == 3
+    assert delays == list(local_backup._PUBLISH_RETRY_DELAYS[:2])
+    assert archive.is_dir()
+    assert (archive / local_backup.MANIFEST).is_file()
+    assert not list(settings.backup_dir.glob(".chimera-profile-*"))
+
+
+def test_copy_profile_aborts_publish_retry_when_parent_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = load_settings(profile_env(tmp_path / "working"))
+    create_app(settings).extensions["chimera.db"].dispose()
+    moved = tmp_path / "moved-backups"
+    attempts = 0
+
+    def fail_once(_source: Path, _target: Path) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise _windows_error(5)
+
+    def replace_parent(_delay: float) -> None:
+        settings.backup_dir.rename(moved)
+        settings.backup_dir.mkdir()
+
+    monkeypatch.setattr(local_backup, "_is_windows", lambda: True)
+    monkeypatch.setattr(local_backup, "sleep", replace_parent)
+    monkeypatch.setattr(local_backup, "_rename_dir", fail_once)
+    with own_local_profile(settings), pytest.raises(ConfigError, match="Каталог копии изменился"):
+        copy_profile(settings)
+    assert attempts == 1
+    assert not list(settings.backup_dir.iterdir())
+
+
+def test_copy_profile_exhausts_bounded_publish_retries_and_logs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = load_settings(profile_env(tmp_path / "working"))
+    create_app(settings).extensions["chimera.db"].dispose()
+    attempts = 0
+    delays: list[float] = []
+
+    def always_denied(_source: Path, _target: Path) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise _windows_error(5)
+
+    monkeypatch.setattr(local_backup, "_is_windows", lambda: True)
+    monkeypatch.setattr(local_backup, "sleep", delays.append)
+    monkeypatch.setattr(local_backup, "_rename_dir", always_denied)
+    with own_local_profile(settings), pytest.raises(ConfigError, match="Не удалось создать"):
+        copy_profile(settings)
+    expected_attempts = 1 + len(local_backup._PUBLISH_RETRY_DELAYS)
+    assert attempts == expected_attempts
+    assert delays == list(local_backup._PUBLISH_RETRY_DELAYS)
+    assert "phase=publish" in caplog.text
+    assert "os_code=5" in caplog.text
+    assert f"publish_attempts={expected_attempts}" in caplog.text
+    assert "synthetic windows error" not in caplog.text
+    assert str(tmp_path) not in caplog.text
+    assert not list(settings.backup_dir.iterdir())
+
+
+def test_copy_profile_does_not_retry_non_transient_publish_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = load_settings(profile_env(tmp_path / "working"))
+    create_app(settings).extensions["chimera.db"].dispose()
+    attempts = 0
+    delays: list[float] = []
+
+    def disk_full(_source: Path, _target: Path) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise _windows_error(112)
+
+    monkeypatch.setattr(local_backup, "_is_windows", lambda: True)
+    monkeypatch.setattr(local_backup, "sleep", delays.append)
+    monkeypatch.setattr(local_backup, "_rename_dir", disk_full)
+    with own_local_profile(settings), pytest.raises(ConfigError, match="Не удалось создать"):
+        copy_profile(settings)
+    assert attempts == 1
+    assert delays == []
+    assert "os_code=112" in caplog.text
+    assert "publish_attempts=1" in caplog.text
+    assert not list(settings.backup_dir.iterdir())
+
+
+def test_restore_profile_retries_transient_windows_publish_error(
+    tmp_path: Path,
+    local_profile_copy: tuple[Settings, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings, source = local_profile_copy
+    destination = tmp_path / "restored"
+    real_rename = Path.rename
+    attempts = 0
+    delays: list[float] = []
+
+    def flaky_rename(stage: Path, target: Path) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _windows_error(5)
+        real_rename(stage, target)
+
+    monkeypatch.setattr(local_backup, "_is_windows", lambda: True)
+    monkeypatch.setattr(local_backup, "sleep", delays.append)
+    monkeypatch.setattr(local_backup, "_rename_dir", flaky_rename)
+    restore_profile(settings, source, destination)
+    assert attempts == 2
+    assert delays == [local_backup._PUBLISH_RETRY_DELAYS[0]]
+    assert (destination / PROFILE_MARKER).is_file()
+    assert not (destination / local_backup.MANIFEST).exists()
+    assert not list(tmp_path.glob(".chimera-profile-*"))
+
+
+def test_restore_profile_aborts_publish_retry_when_destination_appears(
+    tmp_path: Path,
+    local_profile_copy: tuple[Settings, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings, source = local_profile_copy
+    destination = tmp_path / "restored"
+    attempts = 0
+
+    def fail_once(_stage: Path, _target: Path) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise _windows_error(5)
+
+    def create_destination(_delay: float) -> None:
+        destination.mkdir()
+        (destination / "sentinel.txt").write_text("keep", encoding="utf-8")
+
+    monkeypatch.setattr(local_backup, "_is_windows", lambda: True)
+    monkeypatch.setattr(local_backup, "sleep", create_destination)
+    monkeypatch.setattr(local_backup, "_rename_dir", fail_once)
+    with pytest.raises(ConfigError, match="уже существует"):
+        restore_profile(settings, source, destination)
+    assert attempts == 1
+    assert (destination / "sentinel.txt").read_text(encoding="utf-8") == "keep"
+    assert not list(tmp_path.glob(".chimera-profile-*"))

@@ -9,10 +9,10 @@ import os
 import shutil
 import sqlite3
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 from uuid import uuid4
 
 from alembic.script import ScriptDirectory
@@ -27,7 +27,48 @@ from chimera.core.sqlite_snapshot import check_integrity, open_readonly, snapsho
 
 MANIFEST = "manifest.json"
 PROFILE_FILES = {"chimera.db", "secret_key", "data_encryption.key", "profile-settings.json"}
+_WINDOWS_TRANSIENT_RENAME_ERRORS = frozenset({5, 32})
+_PUBLISH_RETRY_DELAYS: tuple[float, ...] = (0.02, 0.04, 0.06, 0.08, 0.1, 0.15, 0.2, 0.25, 0.3)
 log = logging.getLogger(__name__)
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def _is_transient_windows_error(exc: OSError) -> bool:
+    winerror = getattr(exc, "winerror", None)
+    return isinstance(winerror, int) and winerror in _WINDOWS_TRANSIENT_RENAME_ERRORS
+
+
+def _rename_dir(source: Path, target: Path) -> None:
+    source.rename(target)
+
+
+def _log_profile_failure(
+    label: str,
+    phase: str,
+    started: float,
+    exc: BaseException,
+    publish_attempts: int,
+) -> None:
+    code = getattr(exc, "sqlite_errorcode", None)
+    sqlite_code = code if isinstance(code, int) else None
+    winerror = getattr(exc, "winerror", None)
+    errno = getattr(exc, "errno", None)
+    os_code = winerror if isinstance(winerror, int) else (errno if isinstance(errno, int) else None)
+    log.warning(
+        "Сбой %s: phase=%s elapsed_ms=%d sqlite_code=%s "
+        "sqlite_busy=%s os_code=%s publish_attempts=%d",
+        label,
+        phase,
+        (monotonic() - started) * 1000,
+        sqlite_code,
+        sqlite_code is not None
+        and sqlite_code & 0xFF in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED},
+        os_code,
+        publish_attempts,
+    )
 
 
 def _safe_path(path: Path) -> Path:
@@ -71,6 +112,66 @@ def _directory_chain(path: Path) -> tuple[tuple[int, int], ...]:
     return tuple(_identity(part.stat()) for part in (*reversed(path.parents), path))
 
 
+def _remove_stage(stage: Path, identity: tuple[tuple[int, int], ...]) -> None:
+    max_attempts = len(_PUBLISH_RETRY_DELAYS) + 1 if _is_windows() else 1
+    for attempt in range(max_attempts):
+        try:
+            if _directory_chain(stage) != identity:
+                return
+        except (OSError, ConfigError):
+            return
+        try:
+            shutil.rmtree(stage)
+            return
+        except OSError as exc:
+            if (
+                _is_windows()
+                and _is_transient_windows_error(exc)
+                and attempt < len(_PUBLISH_RETRY_DELAYS)
+            ):
+                sleep(_PUBLISH_RETRY_DELAYS[attempt])
+                continue
+            return
+
+
+def _publish_stage(
+    stage: Path,
+    target: Path,
+    *,
+    before_attempt: Callable[[], None],
+    on_attempt: Callable[[int], None] | None = None,
+    replace_existing_posix: bool = False,
+) -> int:
+    attempts = 0
+    while True:
+        before_attempt()
+        attempts += 1
+        if on_attempt is not None:
+            on_attempt(attempts)
+        try:
+            if _is_windows() or not replace_existing_posix:
+                _rename_dir(stage, target)
+            else:
+                target.mkdir(mode=0o700)
+                try:
+                    stage.replace(target)
+                except OSError:
+                    with suppress(OSError):
+                        target.rmdir()
+                    raise
+            return attempts
+        except OSError as exc:
+            if (
+                _is_windows()
+                and _is_transient_windows_error(exc)
+                and attempts <= len(_PUBLISH_RETRY_DELAYS)
+                and not target.exists()
+            ):
+                sleep(_PUBLISH_RETRY_DELAYS[attempts - 1])
+                continue
+            raise
+
+
 @contextmanager
 def _private_stage(
     parent: Path, parent_identity: tuple[tuple[int, int], ...]
@@ -83,9 +184,7 @@ def _private_stage(
     try:
         yield stage, identity
     finally:
-        with suppress(OSError, ConfigError):
-            if _directory_chain(stage) == identity:
-                shutil.rmtree(stage)
+        _remove_stage(stage, identity)
 
 
 def _copy_tree(source: Path, target: Path) -> None:
@@ -145,6 +244,7 @@ def _write_private(path: Path, value: str) -> None:
 def copy_profile(settings: Settings) -> Path:
     started = monotonic()
     phase = "prepare"
+    publish_attempts = 0
     try:
         source = _safe_path(sqlite_path(settings))
         uploads = _safe_path(settings.upload_dir)
@@ -176,24 +276,30 @@ def copy_profile(settings: Settings) -> Path:
             _verified_profile(stage, settings)
             phase = "publish"
             target = directory / f"profile-{uuid4().hex}"
-            if (
-                _directory_chain(directory) != parent_identity
-                or _directory_chain(stage) != stage_identity
-            ):
-                raise ConfigError("Каталог копии изменился. Повторите операцию в личном каталоге.")
-            stage.rename(target)
+
+            def check_copy_stage() -> None:
+                if (
+                    _directory_chain(directory) != parent_identity
+                    or _directory_chain(stage) != stage_identity
+                    or target.exists()
+                ):
+                    raise ConfigError(
+                        "Каталог копии изменился. Повторите операцию в личном каталоге."
+                    )
+
+            def record_copy_attempt(count: int) -> None:
+                nonlocal publish_attempts
+                publish_attempts = count
+
+            publish_attempts = _publish_stage(
+                stage,
+                target,
+                before_attempt=check_copy_stage,
+                on_attempt=record_copy_attempt,
+            )
             return target
     except (ConfigError, OSError, sqlite3.Error, RecursionError) as exc:
-        code = getattr(exc, "sqlite_errorcode", None)
-        log.warning(
-            "Сбой полной копии профиля: phase=%s elapsed_ms=%d sqlite_code=%s "
-            "sqlite_busy=%s os_code=%s",
-            phase,
-            (monotonic() - started) * 1000,
-            code,
-            code is not None and code & 0xFF in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED},
-            getattr(exc, "winerror", None) or getattr(exc, "errno", None),
-        )
+        _log_profile_failure("полной копии профиля", phase, started, exc, publish_attempts)
         if isinstance(exc, ConfigError):
             raise
         raise ConfigError(
@@ -238,6 +344,9 @@ def _verified_profile(stage: Path, settings: Settings) -> None:
 
 
 def restore_profile(settings: Settings, source: Path, destination: Path) -> None:
+    started = monotonic()
+    phase = "prepare"
+    publish_attempts = 0
     try:
         source = _safe_path(source)
         requested_destination = destination.absolute()
@@ -263,24 +372,34 @@ def restore_profile(settings: Settings, source: Path, destination: Path) -> None
         if {entry.name for entry in source.iterdir()} != PROFILE_FILES | {"uploads", MANIFEST}:
             raise ConfigError("Полная копия неполна или повреждена.")
         with _private_stage(destination.parent, parent_identity) as (stage, stage_identity):
+            phase = "copy"
             _copy_tree(source, stage)
+            phase = "verify"
             _verified_profile(stage, settings)
             (stage / MANIFEST).unlink()
             _write_private(stage / PROFILE_MARKER, "")
-            if _directory_chain(stage) != stage_identity:
-                raise ConfigError("Временный каталог восстановления изменился.")
-            check_destination()
-            if os.name == "nt":
-                # Windows не заменяет существующий каталог при rename.
-                stage.rename(destination)
-            else:
-                destination.mkdir(mode=0o700)
-                try:
-                    stage.replace(destination)
-                except OSError:
-                    destination.rmdir()
-                    raise
-    except (OSError, sqlite3.Error, UnicodeError, ValueError, RecursionError):
+            phase = "publish"
+
+            def check_restore_stage() -> None:
+                if _directory_chain(stage) != stage_identity:
+                    raise ConfigError("Временный каталог восстановления изменился.")
+                check_destination()
+
+            def record_restore_attempt(count: int) -> None:
+                nonlocal publish_attempts
+                publish_attempts = count
+
+            publish_attempts = _publish_stage(
+                stage,
+                destination,
+                before_attempt=check_restore_stage,
+                on_attempt=record_restore_attempt,
+                replace_existing_posix=True,
+            )
+    except (ConfigError, OSError, sqlite3.Error, UnicodeError, ValueError, RecursionError) as exc:
+        _log_profile_failure("восстановления профиля", phase, started, exc, publish_attempts)
+        if isinstance(exc, ConfigError):
+            raise
         raise ConfigError(
             "Не удалось восстановить профиль. Проверьте копию, доступ и место."
         ) from None
