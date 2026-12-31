@@ -62,7 +62,7 @@ version = { file = ["VERSION"] }
 include = ["chimera*"]
 
 [tool.setuptools.package-data]
-chimera = ["templates/**/*", "static/**/*"]
+chimera = ["templates/**/*", "static/**/*", "desktop/ui/**/*"]
 "chimera.migrations" = ["script.py.mako", "versions/*.py"]
 
 [tool.ruff]
