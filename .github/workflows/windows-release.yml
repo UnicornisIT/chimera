@@ -43,6 +43,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install locked desktop and CI dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv-desktop
+          .venv-desktop/Scripts/python.exe -m pip install -r requirements-desktop.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependency installation failed' }
+          .venv-desktop/Scripts/python.exe -m pip install --no-deps --no-build-isolation -e .
+          if ($LASTEXITCODE -ne 0) {
+            .venv-desktop/Scripts/python.exe -m pip install --no-deps -e .
+            if ($LASTEXITCODE -ne 0) { throw 'Editable install of Chimera failed' }
+          }
+          .venv-desktop/Scripts/python.exe -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependency conflicts' }
+
+          python -m venv .venv-ci
+          .venv-ci/Scripts/python.exe -m pip install -e ".[dev]"
+          if ($LASTEXITCODE -ne 0) { throw 'Dev dependency installation failed' }
       - name: Show and verify build metadata
         id: meta
         shell: pwsh
@@ -65,7 +82,8 @@ jobs:
             "v$version"
           }
           "effective_tag=$effectiveTag" >> $env:GITHUB_OUTPUT
-          $head = (python -c "from desktop.release_tools import migration_head; print(migration_head())").Trim()
+          $head = (.venv-desktop/Scripts/python.exe -c "from desktop.release_tools import migration_head; print(migration_head())").Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $head) { throw 'Could not determine Alembic migration head' }
           Write-Host "Release tag: $effectiveTag"
           Write-Host "VERSION: $version"
           Write-Host "Git commit: $commit"
@@ -84,24 +102,7 @@ jobs:
         shell: pwsh
         env:
           RELEASE_TAG: ${{ steps.meta.outputs.effective_tag }}
-        run: python desktop/release_tools.py --check-tag $env:RELEASE_TAG --allow-prerelease
-      - name: Install locked desktop and CI dependencies
-        shell: pwsh
-        run: |
-          python -m venv .venv-desktop
-          .venv-desktop/Scripts/python.exe -m pip install -r requirements-desktop.lock
-          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependency installation failed' }
-          .venv-desktop/Scripts/python.exe -m pip install --no-deps --no-build-isolation -e .
-          if ($LASTEXITCODE -ne 0) {
-            .venv-desktop/Scripts/python.exe -m pip install --no-deps -e .
-            if ($LASTEXITCODE -ne 0) { throw 'Editable install of Chimera failed' }
-          }
-          .venv-desktop/Scripts/python.exe -m pip check
-          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependency conflicts' }
-
-          python -m venv .venv-ci
-          .venv-ci/Scripts/python.exe -m pip install -e ".[dev]"
-          if ($LASTEXITCODE -ne 0) { throw 'Dev dependency installation failed' }
+        run: .venv-desktop/Scripts/python.exe desktop/release_tools.py --check-tag $env:RELEASE_TAG --allow-prerelease
       - name: Static checks and JS syntax
         shell: pwsh
         env:
