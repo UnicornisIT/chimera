@@ -6,6 +6,7 @@ import argparse
 import atexit
 import hashlib
 import importlib
+import inspect
 import json
 import logging
 import os
@@ -30,12 +31,15 @@ from chimera.desktop.config import (
     ClientConfig,
     ClientConfigError,
     ClientMode,
+    _check_not_bundle_dir,
+    _reject_links,
     default_client_config_dir,
     save_client_config,
 )
 from chimera.desktop.diagnostics import close_desktop_logging, configure_desktop_logging
 from chimera.desktop.launcher import DesktopController, ModeChooserApi
 from chimera.desktop.local_server import LocalBackendRunner
+from chimera.desktop.navigation import NavigationAction, NavigationPolicy, open_external_url
 from chimera.desktop.runtime import (
     WEBVIEW2_DOWNLOAD_URL,
     SingleInstanceGuard,
@@ -313,9 +317,17 @@ def _run_webview(
     ui_server: ThreadedWSGIServer | None = None
     ui_thread: threading.Thread | None = None
     cleanup_done = threading.Event()
+    nav_policy_holder: list[NavigationPolicy] = []
 
     def navigate(target_url: str) -> None:
-        target_holder[:] = [target_url]
+        if nav_policy_holder:
+            if target_url in {startup_url, chooser_url, error_url}:
+                target_holder[:] = [target_url]
+            else:
+                nav_policy_holder[0].set_app_url(target_url)
+                target_holder[:] = [target_url]
+        else:
+            target_holder[:] = [target_url]
         if window_holder:
             window_holder[0].load_url(target_url)
 
@@ -379,6 +391,13 @@ def _run_webview(
     startup_url = f"http://{authority}/startup.html"
     chooser_url = f"http://{authority}/setup.html"
     error_url = f"http://{authority}/connection_error.html"
+    nav_policy = NavigationPolicy(ui_origin=("http", authority))
+    nav_policy_holder.append(nav_policy)
+
+    settings_dict = getattr(webview, "settings", None)
+    if isinstance(settings_dict, dict):
+        settings_dict["ALLOW_DOWNLOADS"] = True
+        settings_dict["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
 
     def cleanup() -> None:
         if cleanup_done.is_set():
@@ -408,35 +427,48 @@ def _run_webview(
         with suppress(Exception):
             closing += cleanup
 
-    updater_script_path = (
-        Path(__file__).resolve().parents[1] / "static" / "js" / "desktop-updater.js"
-    )
+    static_js_dir = Path(__file__).resolve().parents[1] / "static" / "js"
+    nav_guard_script_path = static_js_dir / "desktop-nav-guard.js"
+    updater_script_path = static_js_dir / "desktop-updater.js"
 
-    def inject_updater_ui() -> None:
+    def on_page_loaded(*args: Any) -> None:
         try:
-            current_url = str(window.get_current_url() or "")
+            raw_arg = args[0] if args and isinstance(args[0], str) else ""
+            current_url = raw_arg or str(window.get_current_url() or "")
             if not current_url:
                 return
-            current_parts = urlsplit(current_url)
-            current_origin = (current_parts.scheme, current_parts.netloc)
-            allowed_origins: set[tuple[str, str]] = {("http", authority)}
-            for candidate_url in target_holder:
-                parsed = urlsplit(candidate_url)
-                if parsed.scheme in {"http", "https"} and parsed.netloc:
-                    allowed_origins.add((parsed.scheme, parsed.netloc))
-            if current_origin not in allowed_origins or current_url in {startup_url, chooser_url}:
+            decision = nav_policy.evaluate(current_url)
+            fallback_url = target_holder[0] if target_holder else chooser_url
+            if decision.action is NavigationAction.BLOCK:
+                log.warning("Blocked disallowed WebView navigation")
+                if current_url != fallback_url:
+                    window.load_url(fallback_url)
                 return
-            if not updater_script_path.is_file():
+            if decision.action is NavigationAction.OPEN_EXTERNAL:
+                try:
+                    open_external_url(decision.url)
+                except ClientConfigError:
+                    log.warning("Failed to open trusted external URL from WebView navigation")
+                if current_url != fallback_url:
+                    window.load_url(fallback_url)
                 return
-            script = updater_script_path.read_text(encoding="utf-8")
-            window.evaluate_js(script)
+            if nav_guard_script_path.is_file():
+                window.evaluate_js(nav_guard_script_path.read_text(encoding="utf-8"))
+            if current_url not in {startup_url, chooser_url, error_url} and (
+                updater_script_path.is_file()
+            ):
+                window.evaluate_js(updater_script_path.read_text(encoding="utf-8"))
         except Exception:
-            log.warning("Could not initialize bundled desktop update UI")
+            log.warning("Could not initialize bundled desktop WebView guards")
 
     loaded = getattr(events, "loaded", None)
     if loaded is not None:
         with suppress(Exception):
-            loaded += inject_updater_ui
+            loaded += on_page_loaded
+    before_load = getattr(events, "before_load", None)
+    if before_load is not None:
+        with suppress(Exception):
+            before_load += on_page_loaded
 
     def schedule_startup_update_check() -> None:
         if skip_update or cleanup_done.is_set():
@@ -460,8 +492,27 @@ def _run_webview(
             log.error("Desktop bootstrap failed (%s)", type(exc).__name__)
             navigate(error_url)
 
+    start_kwargs: dict[str, Any] = {
+        "gui": "edgechromium" if sys.platform == "win32" else None,
+    }
     try:
-        webview.start(bootstrap, gui="edgechromium" if sys.platform == "win32" else None)
+        start_sig = inspect.signature(webview.start)
+        params = start_sig.parameters
+        accepts_kwargs = any(
+            param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+        )
+        if accepts_kwargs or ("private_mode" in params and "storage_path" in params):
+            webview_storage = config_dir / "webview"
+            _reject_links(webview_storage)
+            _check_not_bundle_dir(webview_storage)
+            webview_storage.mkdir(mode=0o700, parents=True, exist_ok=True)
+            start_kwargs["private_mode"] = False
+            start_kwargs["storage_path"] = str(webview_storage)
+    except (ClientConfigError, OSError, TypeError, ValueError):
+        log.warning("Could not configure persistent WebView storage directory")
+
+    try:
+        webview.start(bootstrap, **start_kwargs)
     finally:
         atexit.unregister(cleanup)
         cleanup()

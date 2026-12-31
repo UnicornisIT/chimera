@@ -19,6 +19,13 @@ from chimera.desktop.diagnostics import (
     configure_desktop_logging,
     sanitize_diagnostic_text,
 )
+from chimera.desktop.navigation import (
+    NavigationAction,
+    NavigationDecision,
+    NavigationPolicy,
+    open_external_url,
+    validate_external_url,
+)
 from chimera.desktop.runtime import (
     APP_MUTEX_NAME,
     WEBVIEW2_DOWNLOAD_URL,
@@ -157,6 +164,9 @@ __all__ = [
     "InstallerArtifact",
     "IntegrityResult",
     "ManifestValidationError",
+    "NavigationAction",
+    "NavigationDecision",
+    "NavigationPolicy",
     "PinnedEd25519Key",
     "PublisherTrustError",
     "PublisherTrustStatus",
@@ -207,6 +217,7 @@ __all__ = [
     "launch_installer_after_exit",
     "load_bundled_trust_policy",
     "load_client_config",
+    "open_external_url",
     "parse_detached_signature",
     "parse_release_manifest",
     "parse_semver",
@@ -222,6 +233,7 @@ __all__ = [
     "show_native_info",
     "sign_manifest_bytes",
     "validate_download_redirect_url",
+    "validate_external_url",
     "validate_github_release",
     "validate_release_asset_url",
     "validate_server_url",

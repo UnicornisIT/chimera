@@ -56,6 +56,7 @@ _REQUIRED_MIGRATIONS: tuple[str, ...] = (
 _REQUIRED_STATIC_FILES: tuple[str, ...] = (
     "favicon.ico",
     "images/chimera-head.png",
+    "js/desktop-nav-guard.js",
     "js/desktop-updater.js",
 )
 

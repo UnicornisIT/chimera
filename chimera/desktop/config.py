@@ -155,6 +155,10 @@ def validate_server_url(raw: str) -> str:
 
 
 class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, expected_origin: tuple[str, str]) -> None:
+        super().__init__()
+        self._expected_origin = expected_origin
+
     def redirect_request(
         self,
         req: urllib.request.Request,
@@ -165,7 +169,8 @@ class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
         newurl: str,
     ) -> urllib.request.Request | None:
         parsed = urlsplit(newurl)
-        if parsed.scheme.lower() != "https" or not parsed.hostname:
+        scheme = parsed.scheme.lower()
+        if scheme != "https" or not parsed.hostname:
             raise ClientConfigError(
                 "Сервер попытался перенаправить подключение на небезопасный адрес."
             )
@@ -173,6 +178,16 @@ class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise ClientConfigError(
                 "Сервер попытался перенаправить подключение на адрес с учётными данными."
             )
+        try:
+            port = parsed.port
+        except ValueError:
+            raise ClientConfigError(
+                "Сервер попытался перенаправить подключение на некорректный адрес."
+            ) from None
+        host_display = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname.lower()
+        netloc = host_display if port in (None, 443) else f"{host_display}:{port}"
+        if (scheme, netloc) != self._expected_origin:
+            raise ClientConfigError("Сервер попытался перенаправить подключение на другой адрес.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -183,12 +198,24 @@ def probe_https_server(
     ssl_context: ssl.SSLContext | None = None,
 ) -> None:
     normalized = validate_server_url(url)
-    context = ssl.create_default_context() if ssl_context is None else ssl_context
+    parsed = urlsplit(normalized)
+    expected_origin = (parsed.scheme.lower(), parsed.netloc.lower())
+    if ssl_context is None:
+        context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+    else:
+        context = ssl_context
     if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
         raise ClientConfigError("Отключение проверки TLS-сертификата запрещено.")
+    if context.minimum_version in {
+        ssl.TLSVersion.SSLv3,
+        ssl.TLSVersion.TLSv1,
+        ssl.TLSVersion.TLSv1_1,
+    }:
+        raise ClientConfigError("Использование устаревших версий TLS запрещено.")
 
     opener = urllib.request.build_opener(
-        _HttpsOnlyRedirectHandler(),
+        _HttpsOnlyRedirectHandler(expected_origin),
         urllib.request.HTTPSHandler(context=context),
     )
     for method in ("HEAD", "GET"):
@@ -199,6 +226,10 @@ def probe_https_server(
         except urllib.error.HTTPError as exc:
             if exc.code == 405 and method == "HEAD":
                 continue
+            if exc.code >= 500:
+                raise ClientConfigError(
+                    "Сервер организации временно недоступен. Повторите попытку позже."
+                ) from None
             return
         except ssl.SSLError:
             raise ClientConfigError(
@@ -211,10 +242,18 @@ def probe_https_server(
                     "Не удалось проверить TLS-сертификат сервера. "
                     "Подключение по недоверенному HTTPS запрещено."
                 ) from None
+            if isinstance(exc.reason, TimeoutError):
+                raise ClientConfigError(
+                    "Сервер Chimera не ответил вовремя. Проверьте сеть и повторите попытку."
+                ) from None
             raise ClientConfigError(
                 "Не удалось подключиться к серверу Chimera. Проверьте адрес и сеть."
             ) from None
-        except (TimeoutError, OSError):
+        except TimeoutError:
+            raise ClientConfigError(
+                "Сервер Chimera не ответил вовремя. Проверьте сеть и повторите попытку."
+            ) from None
+        except OSError:
             raise ClientConfigError(
                 "Не удалось подключиться к серверу Chimera. Проверьте адрес и сеть."
             ) from None
