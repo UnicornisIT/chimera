@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import ssl
 import subprocess
 import threading
@@ -836,3 +837,367 @@ def test_mode_chooser_api_update_bridge_disabled_without_manager(tmp_path: Path)
     assert api.check_for_update("stable")["state"] == "disabled"
     assert api.download_update("stable")["state"] == "disabled"
     assert api.dismiss_update_notice("stable")["state"] == "disabled"
+
+
+def test_preview_background_graduation_and_snooze_reset_on_newer_version(
+    tmp_path: Path,
+) -> None:
+    rc_item, rc_manifest, rc_sig, policy = _signed_bundle("0.2.0-rc.2", channel="preview")
+    st_item, st_manifest, st_sig, _ = _signed_bundle("0.2.0", channel="stable")
+    # Переподписываем оба релиза одним ключом.
+    private_key = Ed25519PrivateKey.generate()
+    pinned = PinnedEd25519Key(
+        key_id="release-2026-01",
+        public_key_bytes=private_key.public_key().public_bytes_raw(),
+    )
+    shared_policy = TrustPolicy(
+        require_mode=TrustMode.DETACHED_ED25519,
+        manifest_ed25519_public_keys=(pinned,),
+    )
+    rc_item["id"] = 301
+    st_item["id"] = 302
+    rc_sig = sign_manifest_bytes(rc_manifest, private_key=private_key, key_id="release-2026-01")
+    st_sig = sign_manifest_bytes(st_manifest, private_key=private_key, key_id="release-2026-01")
+    rc_item["assets"][2]["size"] = len(rc_sig)
+    st_item["assets"][2]["size"] = len(st_sig)
+    api_url = (
+        f"https://api.github.com/repos/{TRUSTED_GITHUB_REPOSITORY}/releases?per_page=100&page=1"
+    )
+    rc_base = f"https://github.com/{TRUSTED_GITHUB_REPOSITORY}/releases/download/v0.2.0-rc.2"
+    st_base = f"https://github.com/{TRUSTED_GITHUB_REPOSITORY}/releases/download/v0.2.0"
+    routes = {
+        api_url: json.dumps([rc_item, st_item]).encode("utf-8"),
+        f"{rc_base}/{MANIFEST_FILENAME}": rc_manifest,
+        f"{rc_base}/{SIGNATURE_FILENAME}": rc_sig,
+        f"{st_base}/{MANIFEST_FILENAME}": st_manifest,
+        f"{st_base}/{SIGNATURE_FILENAME}": st_sig,
+    }
+    cfg = tmp_path / "cfg"
+    preview_mgr = DesktopUpdateManager(
+        config_dir=cfg,
+        current_version="0.2.0-rc.1",
+        trust_policy=shared_policy,
+        http_open=_router(routes),
+    )
+    preview_mgr.schedule_startup_check()
+    graduated = _wait_until_settled(preview_mgr, "preview")
+    assert graduated["state"] == "available"
+    assert graduated["version"] == "0.2.0"
+
+    preview_mgr.check("preview", background=False)
+    manual = _wait_until_settled(preview_mgr, "preview")
+    assert manual["state"] == "available"
+    assert manual["version"] == "0.2.0-rc.2"
+
+    # Отложенное уведомление на 0.2.0 автоматически сбрасывается при выходе 0.3.0.
+    stable_mgr = DesktopUpdateManager(
+        config_dir=cfg,
+        current_version="0.1.0",
+        trust_policy=shared_policy,
+        http_open=_router(routes),
+    )
+    stable_mgr.check("stable")
+    assert _wait_until_settled(stable_mgr, "stable")["version"] == "0.2.0"
+    assert stable_mgr.dismiss_notice("stable")["dismissed"] is True
+
+    newer_item, newer_manifest, newer_sig, _ = _signed_bundle("0.3.0", channel="stable")
+    newer_item["id"] = 303
+    newer_sig = sign_manifest_bytes(
+        newer_manifest, private_key=private_key, key_id="release-2026-01"
+    )
+    newer_item["assets"][2]["size"] = len(newer_sig)
+    newer_base = f"https://github.com/{TRUSTED_GITHUB_REPOSITORY}/releases/download/v0.3.0"
+    newer_routes = {
+        **routes,
+        api_url: json.dumps([st_item, newer_item]).encode("utf-8"),
+        f"{newer_base}/{MANIFEST_FILENAME}": newer_manifest,
+        f"{newer_base}/{SIGNATURE_FILENAME}": newer_sig,
+    }
+    newer_mgr = DesktopUpdateManager(
+        config_dir=cfg,
+        current_version="0.1.0",
+        trust_policy=shared_policy,
+        http_open=_router(newer_routes),
+    )
+    newer_mgr.check("stable")
+    newer_status = _wait_until_settled(newer_mgr, "stable")
+    assert newer_status["version"] == "0.3.0"
+    assert newer_status["dismissed"] is False
+    _ = policy
+
+
+def test_desktop_updater_js_behavior_in_node() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js не установлен")
+    script_path = (
+        Path(__file__).resolve().parents[1] / "chimera" / "static" / "js" / "desktop-updater.js"
+    )
+    harness = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(process.argv[1], 'utf8');
+
+function createEl(tag) {
+  const listeners = new Map();
+  const children = [];
+  const attrs = new Map();
+  return {
+    tagName: tag.toUpperCase(),
+    className: '',
+    hidden: false,
+    disabled: false,
+    value: 0,
+    max: 100,
+    textContent: '',
+    dataset: {},
+    href: '',
+    target: '',
+    rel: '',
+    children,
+    onclick: null,
+    parentNode: null,
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.get(k) ?? null; },
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    appendChild(child) { child.parentNode = this; children.push(child); return child; },
+    append(...nodes) { nodes.forEach((n) => this.appendChild(n)); },
+    remove() {
+      if (this.parentNode) {
+        const idx = this.parentNode.children.indexOf(this);
+        if (idx >= 0) this.parentNode.children.splice(idx, 1);
+        this.parentNode = null;
+      }
+    },
+    click() {
+      if (typeof this.onclick === 'function') this.onclick();
+      if (listeners.has('click')) listeners.get('click')();
+    },
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const matches = (el) => {
+        if (!el || !el.tagName) return false;
+        if (sel.startsWith('.')) return el.className.split(/\s+/).includes(sel.slice(1));
+        const attrMatch = /^\[([a-z-]+)(?:="([^"]*)")?\]$/.exec(sel);
+        if (attrMatch) {
+          const [, name, val] = attrMatch;
+          const dsKey = name.startsWith('data-')
+            ? name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())
+            : null;
+          if (dsKey && dsKey in el.dataset) {
+            return val === undefined ? true : el.dataset[dsKey] === val;
+          }
+          const a = el.getAttribute(name);
+          return a !== null && (val === undefined || a === val);
+        }
+        return false;
+      };
+      const walk = (node) => {
+        for (const ch of node.children) {
+          if (matches(ch)) out.push(ch);
+          walk(ch);
+        }
+      };
+      walk(this);
+      return out;
+    },
+  };
+}
+
+function runScenario(hasAbout, initialChannels) {
+  const body = createEl('body');
+  const timers = [];
+  const calls = [];
+  let channels = structuredClone(initialChannels);
+  if (hasAbout) {
+    const root = createEl('section');
+    root.dataset.desktopUpdates = '';
+    const desktopPanel = createEl('div');
+    desktopPanel.dataset.desktopOnly = '';
+    desktopPanel.hidden = true;
+    const browserPanel = createEl('div');
+    browserPanel.dataset.browserOnly = '';
+    browserPanel.hidden = false;
+    for (const ch of ['stable', 'preview']) {
+      const card = createEl('section'); card.dataset.updateCard = ch;
+      const badge = createEl('span'); badge.dataset.updateBadge = '';
+      const current = createEl('strong'); current.dataset.updateCurrent = '';
+      const checked = createEl('span'); checked.dataset.updateLastChecked = '';
+      const status = createEl('p'); status.dataset.updateStatus = '';
+      const notes = createEl('div'); notes.dataset.updateNotes = '';
+      const progress = createEl('progress'); progress.dataset.updateProgress = '';
+      const checkBtn = createEl('button'); checkBtn.dataset.checkUpdate = '';
+      const dlBtn = createEl('button'); dlBtn.dataset.downloadUpdate = '';
+      const dismissBtn = createEl('button'); dismissBtn.dataset.dismissUpdate = '';
+      card.append(badge, current, checked, status, notes, progress, checkBtn, dlBtn, dismissBtn);
+      desktopPanel.appendChild(card);
+    }
+    root.append(desktopPanel, browserPanel);
+    body.appendChild(root);
+  }
+  const win = {
+    addEventListener() {},
+    pywebview: {
+      api: {
+        async get_update_channels() { return structuredClone(channels); },
+        async check_for_update(ch) { calls.push(['check', ch]); return channels[ch]; },
+        async download_update(ch) {
+          calls.push(['download', ch]);
+          channels[ch].state = 'downloading';
+          channels[ch].percent = 50;
+          channels[ch].downloaded = 524288;
+          channels[ch].total = 1048576;
+          return channels[ch];
+        },
+        async dismiss_update_notice(ch) {
+          calls.push(['dismiss', ch]);
+          channels[ch].dismissed = true;
+          return channels[ch];
+        },
+      },
+    },
+  };
+  const doc = {
+    readyState: 'complete',
+    body,
+    createElement: createEl,
+    createTextNode(text) { return { nodeType: 3, textContent: String(text), children: [] }; },
+    addEventListener() {},
+    querySelector(sel) { return body.querySelector(sel); },
+    querySelectorAll(sel) { return body.querySelectorAll(sel); },
+  };
+  const ctx = vm.createContext({
+    window: win,
+    document: doc,
+    setTimeout(fn) { timers.push(fn); return timers.length; },
+    clearTimeout() {},
+    Date,
+    Number,
+    String,
+    Set,
+  });
+  vm.runInContext(source, ctx);
+  const tick = async () => {
+    const fn = timers.pop();
+    if (fn) await fn();
+    await new Promise((r) => setImmediate(r));
+  };
+  return {
+    body, calls, tick,
+    setChannels(next) { channels = structuredClone(next); },
+    getChannels() { return channels; },
+  };
+}
+
+(async () => {
+  const baseChannels = {
+    stable: {
+      state: 'available', channel: 'stable', current_version: '0.1.0', version: '0.2.0',
+      summary: 'Исправлены ошибки',
+      notes: [
+        '# Новое',
+        '- <img src=x onerror=alert(1)>',
+        '- [bad](javascript:alert(1)) [ok](https://example.org)',
+      ].join('\n'),
+      last_checked_at: '2026-12-31T12:00:00Z', downloaded: 0, total: 1048576, percent: 0,
+      error: '', dismissed: false, ready_for_install: false, install_supported: false,
+    },
+    preview: {
+      state: 'offline', channel: 'preview', current_version: '0.1.0', version: '',
+      summary: '', notes: '', last_checked_at: '2026-12-31T12:00:00Z',
+      downloaded: 0, total: 0, percent: 0, error: 'Нет подключения к сети.',
+      dismissed: false, ready_for_install: false, install_supported: false,
+    },
+  };
+
+  // Scenario 1: /about cards + XSS escaping + download progress
+  const about = runScenario(true, baseChannels);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(about.body.querySelector('[data-desktop-only]').hidden, false);
+  assert.equal(about.body.querySelector('[data-browser-only]').hidden, true);
+  const stableCard = about.body.querySelector('[data-update-card="stable"]');
+  const notesEl = stableCard.querySelector('[data-update-notes]');
+  const allTags = [];
+  const collectTags = (n) => {
+    if (n.tagName) allTags.push(n.tagName);
+    n.children.forEach(collectTags);
+  };
+  collectTags(notesEl);
+  assert.ok(!allTags.includes('IMG'), 'HTML tags must be escaped, not rendered');
+  const links = [];
+  const collectLinks = (n) => {
+    if (n.tagName === 'A') links.push(n.href);
+    n.children.forEach(collectLinks);
+  };
+  collectLinks(notesEl);
+  assert.deepEqual(links, ['https://example.org']);
+  stableCard.querySelector('[data-download-update]').click();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(stableCard.querySelector('[data-update-progress]').hidden, false);
+  assert.equal(stableCard.querySelector('[data-update-progress]').value, 50);
+
+  // Scenario 2: floating notice shows download failure and stays closed after Закрыть
+  const home = runScenario(false, baseChannels);
+  await new Promise((r) => setImmediate(r));
+  let notice = home.body.querySelector('.desktop-update-notice');
+  assert.ok(notice, 'notice must appear on available');
+  notice.querySelector('[data-notice-download]').click();
+  await new Promise((r) => setImmediate(r));
+  const next = home.getChannels();
+  next.stable.state = 'error';
+  next.stable.error = 'Подпись не подтверждена.';
+  home.setChannels(next);
+  await home.tick();
+  notice = home.body.querySelector('.desktop-update-notice');
+  assert.ok(notice, 'notice must remain visible on download error');
+  assert.match(notice.querySelector('[data-notice-body]').textContent, /Подпись не подтверждена/);
+  assert.equal(notice.querySelector('[data-notice-download]').textContent, 'Повторить проверку');
+  notice.querySelector('[data-notice-dismiss]').click();
+  assert.equal(home.body.querySelector('.desktop-update-notice'), null);
+  await home.tick();
+  assert.equal(
+    home.body.querySelector('.desktop-update-notice'),
+    null,
+    'closed error notice must stay closed',
+  );
+
+  // Scenario 3: closing a downloaded notice prevents reopening on next poll
+  const dl = runScenario(false, {
+    ...baseChannels,
+    stable: { ...baseChannels.stable, state: 'downloaded', percent: 100, ready_for_install: true },
+  });
+  await new Promise((r) => setImmediate(r));
+  const dlNotice = dl.body.querySelector('.desktop-update-notice');
+  assert.ok(dlNotice);
+  dlNotice.querySelector('[data-notice-dismiss]').click();
+  await dl.tick();
+  assert.equal(
+    dl.body.querySelector('.desktop-update-notice'),
+    null,
+    'closed downloaded notice must stay closed',
+  );
+
+  // Scenario 4: offline never pops a floating notice
+  const off = runScenario(false, {
+    stable: { ...baseChannels.preview },
+    preview: { ...baseChannels.preview },
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(off.body.querySelector('.desktop-update-notice'), null);
+  console.log('JS_DOM_ACCEPTANCE_PASS');
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    completed = subprocess.run(  # noqa: S603
+        [node, "-e", harness, str(script_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    assert "JS_DOM_ACCEPTANCE_PASS" in completed.stdout

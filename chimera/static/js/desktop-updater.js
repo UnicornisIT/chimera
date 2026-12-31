@@ -24,6 +24,12 @@
   let started = false;
   let pollTimer = null;
   let idlePolls = 0;
+  let noticeActiveChannel = null;
+  let closedNoticeKey = '';
+
+  function noticeKey(value) {
+    return `${value.channel || ''}:${value.state || ''}:${value.version || ''}:${value.error || ''}`;
+  }
 
   function formatTimestamp(isoString) {
     if (!isoString) return '';
@@ -255,8 +261,18 @@
   function pickNoticeChannel(channels) {
     const entries = [channels.stable, channels.preview].filter(Boolean);
     for (const st of ['downloading', 'downloaded']) {
-      const found = entries.find((item) => item.state === st);
+      const found = entries.find((item) => item.state === st && noticeKey(item) !== closedNoticeKey);
       if (found) return found;
+    }
+    if (noticeActiveChannel) {
+      const activeEntry = channels[noticeActiveChannel];
+      if (
+        activeEntry &&
+        activeEntry.state === 'error' &&
+        noticeKey(activeEntry) !== closedNoticeKey
+      ) {
+        return activeEntry;
+      }
     }
     return entries.find((item) => item.state === 'available' && !item.dismissed) || null;
   }
@@ -320,10 +336,13 @@
     const dismissBtn = notice.querySelector('[data-notice-dismiss]');
 
     if (title) {
-      title.textContent =
-        selected.state === 'downloaded'
-          ? `Обновление ${selected.version} проверено`
-          : `Доступно обновление ${selected.version}`;
+      if (selected.state === 'downloaded') {
+        title.textContent = `Обновление ${selected.version} проверено`;
+      } else if (selected.state === 'error') {
+        title.textContent = 'Не удалось загрузить обновление';
+      } else {
+        title.textContent = `Доступно обновление ${selected.version}`;
+      }
     }
     if (body) {
       if (selected.state === 'available') {
@@ -339,17 +358,40 @@
       progress.value = showProgress ? Number(selected.percent) || 0 : 0;
     }
     if (downloadBtn) {
-      downloadBtn.hidden = selected.state === 'downloaded';
-      downloadBtn.disabled = selected.state !== 'available';
-      downloadBtn.textContent =
-        selected.state === 'downloading' ? 'Скачивание…' : 'Скачать обновление';
-      downloadBtn.onclick = () => invoke(channel, 'download_update');
+      if (selected.state === 'downloaded') {
+        downloadBtn.hidden = true;
+        downloadBtn.onclick = null;
+      } else if (selected.state === 'error') {
+        downloadBtn.hidden = false;
+        downloadBtn.disabled = false;
+        downloadBtn.textContent = 'Повторить проверку';
+        downloadBtn.onclick = () => {
+          closedNoticeKey = '';
+          noticeActiveChannel = null;
+          invoke(channel, 'check_for_update');
+        };
+      } else {
+        downloadBtn.hidden = false;
+        downloadBtn.disabled = selected.state !== 'available';
+        downloadBtn.textContent =
+          selected.state === 'downloading' ? 'Скачивание…' : 'Скачать обновление';
+        downloadBtn.onclick = () => {
+          closedNoticeKey = '';
+          noticeActiveChannel = channel;
+          invoke(channel, 'download_update');
+        };
+      }
     }
     if (dismissBtn) {
+      const isClosable = selected.state === 'downloaded' || selected.state === 'error';
       dismissBtn.hidden = selected.state === 'downloading';
-      dismissBtn.textContent = selected.state === 'downloaded' ? 'Закрыть' : 'Напомнить позже';
+      dismissBtn.textContent = isClosable ? 'Закрыть' : 'Напомнить позже';
       dismissBtn.onclick = () => {
-        if (selected.state === 'downloaded') {
+        if (isClosable) {
+          closedNoticeKey = noticeKey(selected);
+          if (selected.state === 'error' && noticeActiveChannel === channel) {
+            noticeActiveChannel = null;
+          }
           notice.remove();
           return;
         }
