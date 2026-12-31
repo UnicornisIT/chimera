@@ -138,7 +138,7 @@ def _register_request_hooks(app: Flask, settings: Settings) -> None:
             )
         ):
             return Response("Локальный профиль доступен только на этом компьютере.", 400)
-        if request.endpoint == "static":
+        if request.endpoint in {"static", "main.healthz"}:
             return None
         if app.extensions.get(SETUP_PENDING) and request.endpoint not in {None, "local_setup"}:
             return redirect(url_for("local_setup"))

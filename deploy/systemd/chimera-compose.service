@@ -1,0 +1,16 @@
+[Unit]
+Description=Chimera (Docker Compose LAN HTTPS stack)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/chimera
+ExecStart=/usr/bin/docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml --env-file .env up -d --remove-orphans
+ExecStop=/usr/bin/docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml --env-file .env down
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
