@@ -71,5 +71,10 @@ jobs:
       # без разрешения зависимостей: desktop-набор содержит пакеты только для Windows.
       - name: Аудит requirements-prod.lock
         run: pip-audit -r requirements-prod.lock --no-deps --disable-pip --progress-spinner off
+      # Временное исключение для pillow==13.0.0 (актуальная версия на PyPI; патч ожидается в 13.1.0).
+      # CVE-2026-137940 затрагивает PIL.ImageMath (INT32_MIN / -1 -> SIGFPE), который в Chimera не используется.
+      # Убрать флаг после выхода pillow>=13.1.0 и пересборки requirements-desktop.lock.
       - name: Аудит requirements-desktop.lock
-        run: pip-audit -r requirements-desktop.lock --no-deps --disable-pip --progress-spinner off
+        run: >-
+          pip-audit -r requirements-desktop.lock --no-deps --disable-pip
+          --progress-spinner off --ignore-vuln CVE-2026-137940
