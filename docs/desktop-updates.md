@@ -71,7 +71,8 @@ Windows x64 Desktop-клиента Chimera (`UnicornisIT/chimera`). Модель
 - `push` тега `v*.*.*`;
 - `workflow_dispatch` с параметрами `release_tag` и `dry_run` (по умолчанию
   **`dry_run: true`** — сборка, проверки и загрузка artifacts без публикации
-  релиза).
+  релиза; в режиме `dry_run: true` параметр `release_tag` можно оставить пустым
+  для проверки текущей ветки, при `dry_run: false` тег обязателен).
 
 Этапы конвейера:
 1. Проверка совпадения коммита, тега `v<VERSION>`, `VERSION`, канала и
