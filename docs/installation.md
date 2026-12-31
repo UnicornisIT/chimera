@@ -107,7 +107,38 @@ HTTPS-адрес веб-сервера, прямое подключение к P
 
 В файле `client-config.json` (по умолчанию в `%LOCALAPPDATA%/Chimera`)
 хранятся только режим, параметр запоминания и проверенный HTTPS-адрес;
-пароли и токены туда не записываются.
+пароли и токены туда не записываются. Диагностический журнал без ПДн,
+секретов и трассировок пишется в `%LOCALAPPDATA%/Chimera/logs/desktop.log`.
+
+### Сборка Windows Desktop EXE и установщика (x64)
+
+Требования на машине сборки: CPython **3.11** x64 и Inno Setup 6 (`ISCC.exe`).
+На машине пользователя Python не требуется; для нативного окна нужен
+Microsoft Edge WebView2 Runtime (при его отсутствии клиент показывает
+понятное сообщение со ссылкой на установщик Microsoft).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_windows_desktop.ps1
+```
+
+Скрипт создаёт отдельное окружение `.venv-desktop`, ставит зависимости из
+`requirements-desktop.lock`, собирает `dist\Chimera.exe` (PyInstaller,
+включая шаблоны, статику, UI выбора режима и миграции Alembic), запускает
+smoke-проверку без Python в `PATH`, собирает установщик
+`dist\installer\Chimera-Setup-<версия>.exe` (Inno Setup 6 x64, установка в
+`%LOCALAPPDATA%\Programs\Chimera`) и формирует `SHA256SUMS.txt`.
+
+Рабочая база `chimera.db`, ключи, вложения, резервные копии и настройки
+клиента хранятся отдельно в `%LOCALAPPDATA%\Chimera`, запрещены внутри
+каталога программы и не удаляются при обновлении или деинсталляции.
+Автообновление неподписанными файлами не используется.
+
+Служебные флаги проверки сборки:
+
+```powershell
+.\dist\Chimera.exe --build-info-file .\build-info.json
+.\dist\Chimera.exe --smoke-test-dir .\smoke-tmp --smoke-result-file .\smoke-result.json
+```
 
 ### Полная копия и проверочное восстановление
 

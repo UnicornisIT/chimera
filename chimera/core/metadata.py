@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from functools import cache
 from importlib import metadata as importlib_metadata
 from pathlib import Path
@@ -23,6 +24,12 @@ _VERSION_FILE = Path(__file__).resolve().parents[2] / "VERSION"
 
 @cache
 def app_version() -> str:
+    if getattr(sys, "frozen", False):
+        bundle = getattr(sys, "_MEIPASS", None)
+        if bundle:
+            frozen_version = Path(bundle) / "VERSION"
+            if frozen_version.is_file():
+                return frozen_version.read_text(encoding="utf-8").strip()
     if _VERSION_FILE.is_file():
         return _VERSION_FILE.read_text(encoding="utf-8").strip()
     try:

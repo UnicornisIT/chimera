@@ -74,6 +74,8 @@ def _check_not_bundle_dir(path: Path) -> None:
     bundle = getattr(sys, "_MEIPASS", None)
     if bundle:
         roots.append(Path(bundle))
+    if getattr(sys, "frozen", False):
+        roots.append(Path(sys.executable).resolve().parent)
     resolved = path.resolve()
     if any(resolved.is_relative_to(root.resolve()) for root in roots):
         raise ClientConfigError("Настройки клиента нельзя хранить в каталоге программы.")

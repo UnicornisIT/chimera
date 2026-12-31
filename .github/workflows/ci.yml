@@ -152,6 +152,79 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -c "import os; from pathlib import Path; from tests.browser import stage07_smoke as smoke; smoke.SCREENS = Path(os.environ['RUNNER_TEMP']) / 'stage07'; smoke.main()"
 
+  desktop-windows:
+    name: Windows EXE и установщик (Этап 10)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-desktop.lock
+      - name: Установить Inno Setup 6 при отсутствии
+        shell: pwsh
+        run: |
+          $iscc = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+            (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+          }
+      - name: Собрать EXE, установщик и выполнить smoke-проверку
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: .\build_windows_desktop.ps1
+      - name: Тихая установка, smoke-тест и удаление с проверкой сохранности данных
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content VERSION -Raw).Trim()
+          $installer = "dist\installer\Chimera-Setup-$version.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP 'chimera-install'
+          $smokeRoot = Join-Path $env:RUNNER_TEMP 'chimera-profile-smoke'
+          $resultFile = Join-Path $env:RUNNER_TEMP 'chimera-installed-smoke.json'
+
+          $proc = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/NOICONS","/DIR=$installDir" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Silent install failed: $($proc.ExitCode)" }
+          $installedExe = Join-Path $installDir 'Chimera.exe'
+          if (-not (Test-Path -LiteralPath $installedExe)) { throw 'Installed Chimera.exe missing' }
+
+          $smokeProc = Start-Process -FilePath $installedExe -ArgumentList "--smoke-test-dir",$smokeRoot,"--smoke-result-file",$resultFile -Wait -PassThru -NoNewWindow
+          if ($smokeProc.ExitCode -ne 0) { throw "Installed EXE smoke failed: $($smokeProc.ExitCode)" }
+
+          $tracked = @(
+            (Join-Path $smokeRoot 'data\chimera.db'),
+            (Join-Path $smokeRoot 'data\secret_key'),
+            (Join-Path $smokeRoot 'data\data_encryption.key'),
+            (Join-Path $smokeRoot 'config\client-config.json')
+          )
+          $before = @{}
+          foreach ($f in $tracked) {
+            if (-not (Test-Path -LiteralPath $f)) { throw "Expected profile file missing: $f" }
+            $before[$f] = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash
+          }
+
+          $uninstaller = Join-Path $installDir 'unins000.exe'
+          $uproc = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($uproc.ExitCode -ne 0) { throw "Silent uninstall failed: $($uproc.ExitCode)" }
+          if (Test-Path -LiteralPath $installedExe) { throw 'Installed Chimera.exe was not removed' }
+
+          foreach ($f in $tracked) {
+            if (-not (Test-Path -LiteralPath $f)) { throw "Profile file deleted on uninstall: $f" }
+            $after = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash
+            if ($after -ne $before[$f]) { throw "Profile file modified on uninstall: $f" }
+          }
+          Write-Host 'INSTALL / SMOKE / UNINSTALL PRESERVE DATA: PASS'
+
   docker:
     name: Docker-образ (сборка и запуск)
     runs-on: ubuntu-latest

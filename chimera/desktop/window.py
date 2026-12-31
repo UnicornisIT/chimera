@@ -1,20 +1,234 @@
-"""Оболочка окна Windows-клиента (pywebview) и loopback-прототип."""
+"""Оболочка окна Windows-клиента (pywebview), loopback-прототип и smoke-режимы."""
 
 from __future__ import annotations
 
 import argparse
+import atexit
+import hashlib
 import importlib
+import json
+import logging
+import os
+import shutil
+import socket
+import sqlite3
 import sys
+import threading
+import urllib.request
 import webbrowser
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from werkzeug.serving import ThreadedWSGIServer, make_server
 
-from chimera.core.config import LOOPBACK
-from chimera.desktop.chooser_web import UI_DIR, create_chooser_app
-from chimera.desktop.config import ClientConfigError, default_client_config_dir
+from chimera.core.config import LOOPBACK, PROJECT_ROOT, ConfigError, load_settings
+from chimera.desktop.chooser_web import create_chooser_app
+from chimera.desktop.config import (
+    ClientConfig,
+    ClientConfigError,
+    ClientMode,
+    default_client_config_dir,
+    save_client_config,
+)
+from chimera.desktop.diagnostics import close_desktop_logging, configure_desktop_logging
 from chimera.desktop.launcher import DesktopController, ModeChooserApi
+from chimera.desktop.local_server import LocalBackendRunner
+from chimera.desktop.runtime import (
+    WEBVIEW2_DOWNLOAD_URL,
+    SingleInstanceGuard,
+    activate_own_window,
+    is_webview2_available,
+    read_build_metadata,
+    show_native_error,
+    verify_bundled_resources,
+)
+
+log = logging.getLogger("chimera.desktop")
+
+
+def _write_json(path: Path, payload: dict[str, object]) -> None:
+    resolved = path.resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    resolved.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _start_ui_server(
+    controller: DesktopController,
+) -> tuple[ThreadedWSGIServer, threading.Thread, str]:
+    app = create_chooser_app(controller)
+    server = cast(ThreadedWSGIServer, make_server(LOOPBACK, 0, app, threaded=True))
+    server.daemon_threads = False
+    authority = f"{LOOPBACK}:{server.server_port}"
+    server.app = create_chooser_app(controller, authority=authority)
+    thread = threading.Thread(target=server.serve_forever, name="chimera-desktop-ui", daemon=True)
+    thread.start()
+    return server, thread, authority
+
+
+def _stop_ui_server(server: ThreadedWSGIServer | None, thread: threading.Thread | None) -> None:
+    if server is not None:
+        with suppress(Exception):
+            server.shutdown()
+        with suppress(Exception):
+            server.server_close()
+    if thread is not None:
+        thread.join(timeout=5.0)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _http_status(url: str) -> int:
+    clean_url = url.split("#", 1)[0]
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(clean_url, timeout=5) as response:
+        return int(response.status)
+
+
+def _port_is_closed(url: str) -> bool:
+    parts = urlsplit(url.split("#", 1)[0])
+    host = parts.hostname or LOOPBACK
+    port = parts.port
+    if port is None:
+        return True
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            return False
+    except OSError:
+        return True
+
+
+def _run_smoke_test(smoke_dir: Path, result_file: Path | None) -> int:
+    root = smoke_dir.resolve()
+    config_dir = root / "config"
+    data_dir = root / "data"
+    future_dir = root / "future"
+    checks: dict[str, object] = {}
+    ok = False
+    error_message = ""
+    backend: LocalBackendRunner | None = None
+    reopened: LocalBackendRunner | None = None
+    future_backend: LocalBackendRunner | None = None
+
+    try:
+        resources = verify_bundled_resources()
+        checks["resources"] = resources
+        if not resources["ok"]:
+            raise RuntimeError(f"Отсутствуют ресурсы сборки: {resources['missing']}")
+
+        forbidden_dir = (
+            Path(sys.executable).resolve().parent
+            if getattr(sys, "frozen", False)
+            else PROJECT_ROOT / "dist"
+        )
+        bundle_rejected = False
+        try:
+            load_settings(
+                {"CHIMERA_MODE": "desktop-local", "CHIMERA_DATA_DIR": str(forbidden_dir)},
+                require_secrets=False,
+            )
+        except ConfigError:
+            bundle_rejected = True
+        checks["bundle_dir_rejected"] = bundle_rejected
+        if not bundle_rejected:
+            raise RuntimeError("Каталог программы должен отклоняться для хранения данных.")
+
+        log_path = configure_desktop_logging(config_dir)
+        log.info("Smoke check secret_key=fake123 user@example.org")
+        save_client_config(
+            config_dir,
+            ClientConfig(mode=ClientMode.LOCAL, server_url=None, remember=True),
+        )
+
+        # 1. Первый запуск Desktop Local (SQLite + Alembic + HTTP 200).
+        backend = LocalBackendRunner(data_dir=data_dir)
+        first_url = backend.start()
+        first_status = _http_status(first_url)
+        checks["first_run_http_status"] = first_status
+        if first_status != 200:
+            raise RuntimeError(f"Ожидался HTTP 200 при первом запуске, получено {first_status}.")
+        for filename in ("chimera.db", "secret_key", "data_encryption.key"):
+            if not (data_dir / filename).is_file():
+                raise RuntimeError(f"Не создан файл профиля: {filename}")
+        backend.stop()
+        port_closed = _port_is_closed(first_url)
+        checks["backend_stopped_port_closed"] = port_closed
+        if not port_closed or backend.running:
+            raise RuntimeError("Локальный backend остался запущен после остановки.")
+        backend = None
+
+        # 2. Повторное открытие существующей SQLite с теми же ключами.
+        reopened = LocalBackendRunner(data_dir=data_dir)
+        reopen_url = reopened.start()
+        reopen_status = _http_status(reopen_url)
+        checks["reopen_http_status"] = reopen_status
+        if reopen_status != 200:
+            raise RuntimeError(
+                f"Ожидался HTTP 200 при повторном запуске, получено {reopen_status}."
+            )
+        reopened.stop()
+        reopened = None
+
+        # 3. Неизвестная будущая ревизия схемы отклоняется без изменения байтов БД.
+        if future_dir.exists():
+            shutil.rmtree(future_dir)
+        shutil.copytree(data_dir, future_dir)
+        future_db = future_dir / "chimera.db"
+        conn = sqlite3.connect(future_db)
+        try:
+            conn.execute("UPDATE alembic_version SET version_num = '9999_future_revision'")
+            conn.commit()
+        finally:
+            conn.close()
+        before_hash = _sha256(future_db)
+        future_rejected = False
+        future_backend = LocalBackendRunner(data_dir=future_dir)
+        try:
+            future_backend.start()
+        except ConfigError:
+            future_rejected = True
+        finally:
+            future_backend.stop()
+            future_backend = None
+        after_hash = _sha256(future_db)
+        checks["future_revision_rejected"] = future_rejected
+        checks["future_db_unchanged"] = before_hash == after_hash
+        if not future_rejected or before_hash != after_hash:
+            raise RuntimeError("База с неизвестной ревизией должна отклоняться без изменений.")
+
+        close_desktop_logging()
+        log_clean = False
+        if log_path is not None and log_path.is_file():
+            log_text = log_path.read_text(encoding="utf-8")
+            log_clean = "fake123" not in log_text and "user@example.org" not in log_text
+        checks["diagnostics_redacted"] = log_clean
+        if not log_clean:
+            raise RuntimeError("Журнал диагностики не замаскировал чувствительные значения.")
+        ok = True
+    except Exception as exc:
+        error_message = f"{type(exc).__name__}: {exc}"
+    finally:
+        for runner in (backend, reopened, future_backend):
+            if runner is not None:
+                with suppress(Exception):
+                    runner.stop()
+        close_desktop_logging()
+
+    payload: dict[str, object] = {
+        "ok": ok,
+        "build": read_build_metadata(),
+        "checks": checks,
+    }
+    if error_message:
+        payload["error"] = error_message
+    if result_file is not None:
+        _write_json(result_file, payload)
+    else:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0 if ok else 1
 
 
 def _run_prototype(controller: DesktopController, *, force_chooser: bool) -> int:
@@ -52,67 +266,97 @@ def _run_prototype(controller: DesktopController, *, force_chooser: bool) -> int
 
 
 def _run_webview(config_dir: Path, data_dir: Path | None, *, force_chooser: bool) -> int:
+    if sys.platform == "win32" and not is_webview2_available():
+        message = (
+            "Не найден компонент Microsoft Edge WebView2 Runtime.\n\n"
+            "Установите WebView2 Runtime со страницы Microsoft и запустите Chimera снова:\n"
+            f"{WEBVIEW2_DOWNLOAD_URL}"
+        )
+        log.error("Microsoft Edge WebView2 Runtime is not installed")
+        show_native_error("Chimera", message)
+        return 3
+
     try:
         webview: Any = importlib.import_module("webview")
     except ImportError:
-        print(
+        message = (
             "Для запуска нативного окна Windows установите зависимости desktop "
-            "(pip install -e '.[desktop]') или используйте флаг --prototype.",
-            file=sys.stderr,
+            "(pip install -e '.[desktop]') или используйте флаг --prototype."
         )
+        log.error("pywebview dependency is missing")
+        show_native_error("Chimera", message)
         return 2
 
     window_holder: list[Any] = []
-    startup_uri = (UI_DIR / "startup.html").as_uri()
-    chooser_uri = (UI_DIR / "setup.html").as_uri()
-    error_uri = (UI_DIR / "connection_error.html").as_uri()
+    ui_server: ThreadedWSGIServer | None = None
+    ui_thread: threading.Thread | None = None
+    cleanup_done = threading.Event()
 
     def navigate(target_url: str) -> None:
         if window_holder:
             window_holder[0].load_url(target_url)
 
-    def show_chooser() -> None:
-        if window_holder:
-            window_holder[0].load_url(chooser_uri)
-
-    def close_window() -> None:
-        if window_holder:
-            window_holder[0].destroy()
-
     active = DesktopController(
         config_dir=config_dir,
         data_dir=data_dir,
         on_navigate=navigate,
-        on_open_chooser=show_chooser,
-        on_close=close_window,
+        on_open_chooser=lambda: navigate(chooser_url),
+        on_close=lambda: window_holder[0].destroy() if window_holder else None,
     )
+    try:
+        ui_server, ui_thread, authority = _start_ui_server(active)
+    except OSError:
+        active.shutdown()
+        log.error("Failed to bind loopback UI server")
+        show_native_error("Chimera", "Не удалось открыть локальное окно приложения.")
+        return 4
+
+    startup_url = f"http://{authority}/startup.html"
+    chooser_url = f"http://{authority}/setup.html"
+    error_url = f"http://{authority}/connection_error.html"
+
+    def cleanup() -> None:
+        if cleanup_done.is_set():
+            return
+        cleanup_done.set()
+        active.shutdown()
+        _stop_ui_server(ui_server, ui_thread)
+
+    atexit.register(cleanup)
     api = ModeChooserApi(active)
     window = webview.create_window(
         "Chimera",
-        startup_uri,
+        startup_url,
         js_api=api,
         width=760,
         height=600,
         min_size=(460, 420),
     )
     window_holder.append(window)
+    events = getattr(window, "events", None)
+    closing = getattr(events, "closing", None)
+    if closing is not None:
+        with suppress(Exception):
+            closing += cleanup
 
     def bootstrap() -> None:
         try:
             decision = active.initial_screen(force_chooser=force_chooser)
             if decision.show_error:
-                navigate(error_uri)
+                navigate(error_url)
             elif decision.show_chooser or not decision.target_url:
-                navigate(chooser_uri)
+                navigate(chooser_url)
             else:
                 navigate(decision.target_url)
-        except Exception:
-            navigate(error_uri)
+        except Exception as exc:
+            log.error("Desktop bootstrap failed (%s)", type(exc).__name__)
+            navigate(error_url)
 
     try:
         webview.start(bootstrap, gui="edgechromium" if sys.platform == "win32" else None)
     finally:
-        active.shutdown()
+        atexit.unregister(cleanup)
+        cleanup()
     return 0
 
 
@@ -143,14 +387,62 @@ def run_desktop_client(argv: list[str] | None = None) -> int:
         action="store_true",
         help="запустить локальный HTTP-прототип экрана выбора в браузере",
     )
+    parser.add_argument(
+        "--build-info-file",
+        type=Path,
+        default=None,
+        help="сохранить метаданные сборки и проверку ресурсов в JSON и выйти",
+    )
+    parser.add_argument(
+        "--smoke-test-dir",
+        type=Path,
+        default=None,
+        help="выполнить проверку локального запуска и закрытия без GUI в указанном каталоге",
+    )
+    parser.add_argument(
+        "--smoke-result-file",
+        type=Path,
+        default=None,
+        help="сохранить отчёт --smoke-test-dir в JSON",
+    )
     args = parser.parse_args(argv)
+
+    if args.build_info_file is not None:
+        resources = verify_bundled_resources()
+        payload: dict[str, object] = {**read_build_metadata(), "resources": resources}
+        _write_json(args.build_info_file, payload)
+        return 0 if resources["ok"] else 1
+
+    if args.smoke_test_dir is not None:
+        return _run_smoke_test(args.smoke_test_dir, args.smoke_result_file)
+
     try:
         config_dir = args.config_dir.resolve() if args.config_dir else default_client_config_dir()
     except ClientConfigError as exc:
-        print(f"Ошибка настройки: {exc}", file=sys.stderr)
+        show_native_error("Chimera", f"Ошибка настройки: {exc}")
         return 2
 
-    if args.prototype:
-        controller = DesktopController(config_dir=config_dir, data_dir=args.data_dir)
-        return _run_prototype(controller, force_chooser=args.choose_mode)
-    return _run_webview(config_dir, args.data_dir, force_chooser=args.choose_mode)
+    configure_desktop_logging(config_dir)
+    custom_config_dir = args.config_dir is not None or bool(
+        os.environ.get("CHIMERA_CLIENT_CONFIG_DIR")
+    )
+    guard = SingleInstanceGuard(
+        config_dir,
+        custom_config_dir=custom_config_dir,
+        on_activate=activate_own_window,
+    )
+    if not guard.acquire():
+        guard.signal_existing()
+        log.info("Secondary instance skipped; activation requested")
+        close_desktop_logging()
+        return 0
+
+    try:
+        log.info("Starting Chimera desktop client (prototype=%s)", bool(args.prototype))
+        if args.prototype:
+            controller = DesktopController(config_dir=config_dir, data_dir=args.data_dir)
+            return _run_prototype(controller, force_chooser=args.choose_mode)
+        return _run_webview(config_dir, args.data_dir, force_chooser=args.choose_mode)
+    finally:
+        guard.release()
+        close_desktop_logging()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -44,6 +45,8 @@ _SENSITIVE_PATTERN = re.compile(
     r"|secret_key|data_encryption\.key|blind_index_key|chimera\.db|select\s+)",
     re.IGNORECASE,
 )
+
+log = logging.getLogger("chimera.desktop")
 
 _LOCAL_FALLBACK_ERROR = (
     "Не удалось запустить рабочее место на этом компьютере. "
@@ -178,6 +181,7 @@ class DesktopController:
             saved = load_client_config(self._config_dir)
         except Exception as exc:
             message = _sanitize_user_error(exc, "Не удалось прочитать настройки запуска.")
+            log.warning("Failed to load client configuration (%s): %s", type(exc).__name__, message)
             self._last_error = message
             self._reconfiguring = False
             return LaunchDecision(show_chooser=True, mode=ClientMode.LOCAL, error=message)
@@ -187,6 +191,7 @@ class DesktopController:
             if self._reconfiguring and saved is not None:
                 self._active_mode = saved.mode
                 self._active_server_url = saved.server_url
+            log.info("Opening mode chooser (reconfiguring=%s)", self._reconfiguring)
             return LaunchDecision(show_chooser=True, mode=ClientMode.LOCAL)
 
         if saved.mode is ClientMode.LOCAL:
@@ -196,6 +201,7 @@ class DesktopController:
                 target_url = self._start_local_backend()
             except Exception as exc:
                 message = _sanitize_user_error(exc, _LOCAL_FALLBACK_ERROR)
+                log.error("Local backend start failed (%s): %s", type(exc).__name__, message)
                 self._set_local_error(message)
                 return LaunchDecision(
                     show_chooser=False,
@@ -203,12 +209,14 @@ class DesktopController:
                     mode=ClientMode.LOCAL,
                     error=message,
                 )
+            log.info("Started local desktop mode")
             self._active_target_url = target_url
             return LaunchDecision(show_chooser=False, mode=ClientMode.LOCAL, target_url=target_url)
 
         # Серверный режим не создаёт локальную SQLite и не обращается к PostgreSQL напрямую.
         if saved.server_url is None:
             message = "Для подключения к серверу организации не указан HTTPS-адрес."
+            log.warning("Server mode missing HTTPS URL")
             self._set_server_error("", message)
             return LaunchDecision(
                 show_chooser=False,
@@ -221,6 +229,7 @@ class DesktopController:
             self._server_verifier(normalized)
         except Exception as exc:
             message = _sanitize_user_error(exc, _SERVER_FALLBACK_ERROR)
+            log.warning("Server connection check failed (%s): %s", type(exc).__name__, message)
             self._set_server_error(saved.server_url, message)
             return LaunchDecision(
                 show_chooser=False,
@@ -233,6 +242,7 @@ class DesktopController:
         self._active_mode = ClientMode.SERVER
         self._active_server_url = normalized
         self._active_target_url = normalized
+        log.info("Connected to remote HTTPS mode")
         return LaunchDecision(show_chooser=False, mode=ClientMode.SERVER, target_url=normalized)
 
     def _start_local_backend(self) -> str:
@@ -453,6 +463,8 @@ class DesktopController:
         return {"ok": True}
 
     def shutdown(self) -> None:
+        if self._backend is not None:
+            log.info("Stopping local desktop backend")
         self.stop_local_backend()
 
 
