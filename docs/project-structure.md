@@ -57,11 +57,11 @@ chimera/
     chooser_web.py      локальный сервер экранов запуска и выбора режима
     ui/                 HTML/CSS/JS экранов запуска, выбора режима и ошибок
 chimera/migrations/     Alembic (env.py, versions/)
-desktop/                упаковка PyInstaller, Inno Setup, release_tools и smoke-тест
+desktop/                упаковка PyInstaller, Inno Setup, sign_windows_binary.ps1, release_tools и smoke-тест
 deploy/                 Dockerfile, docker-compose, nginx, systemd, шрифты
 tests/                  pytest; фикстуры с Faker ru_RU
 scripts/                служебные проверки (check_forbidden_files.py)
-docs/                   документация
+docs/                   документация (включая desktop-updates.md)
   adr/                  архитектурные решения (ADR-0001-desktop-update-trust.md)
 ```
 

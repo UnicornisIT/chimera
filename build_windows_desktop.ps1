@@ -2,7 +2,19 @@ param(
     [switch]$SkipDependencies,
     [switch]$SkipInstaller,
     [switch]$SkipExecutableBuild,
-    [switch]$SkipSmokeTest
+    [switch]$SkipSmokeTest,
+    [switch]$SkipSigning,
+    [switch]$SkipReleaseMetadata,
+    [switch]$InstallerOnlyChecksums,
+    [string]$CertificateThumbprint,
+    [string]$TimestampUrl = 'http://timestamp.digicert.com',
+    [string]$Ed25519KeyId,
+    [string]$Ed25519PublicKeyB64,
+    [string]$Ed25519PrivateKeyPath,
+    [switch]$AllowPinnedUntrustedRoot,
+    [ValidateSet('auto', 'stable', 'preview')]
+    [string]$Channel = 'auto',
+    [string]$ReleaseNotesFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,8 +27,30 @@ if ($SkipExecutableBuild -and $SkipInstaller) {
     throw 'Nothing to build: both executable and installer builds are disabled.'
 }
 
-if ($Version -notmatch '^\d+\.\d+\.\d+([+-][0-9A-Za-z.-]+)?$') {
+if ($Version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
     throw "VERSION must use SemVer format (e.g. 0.1.0); got '$Version'."
+}
+
+$SignerSha256 = ''
+if ($CertificateThumbprint) {
+    $NormalizedThumbprint = $CertificateThumbprint.Replace(' ', '').ToUpperInvariant()
+    $Certificate = Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My -ErrorAction SilentlyContinue |
+        Where-Object { $_.Thumbprint -eq $NormalizedThumbprint } |
+        Select-Object -First 1
+    if (-not $Certificate) {
+        throw "Code-signing certificate $NormalizedThumbprint was not found in Windows certificate store."
+    }
+    $Sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $SignerSha256 = ([BitConverter]::ToString($Sha.ComputeHash($Certificate.RawData))).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $Sha.Dispose()
+    }
+}
+
+if (($Ed25519KeyId -and -not ($Ed25519PublicKeyB64 -or $Ed25519PrivateKeyPath)) -or
+    ((-not $Ed25519KeyId) -and ($Ed25519PublicKeyB64 -or $Ed25519PrivateKeyPath))) {
+    throw 'Ed25519 signing requires both -Ed25519KeyId and a public or private key.'
 }
 
 function Remove-SafeBuildDirectory([string]$Path, [string]$ExpectedPath) {
@@ -90,15 +124,47 @@ if ($LASTEXITCODE -ne 0 -or $Commit -notmatch '^[0-9a-f]{40}$') {
     throw 'Could not determine HEAD git commit.'
 }
 
+$SignScript = Join-Path $ProjectRoot 'desktop\sign_windows_binary.ps1'
+$ReleaseTools = Join-Path $ProjectRoot 'desktop\release_tools.py'
 $ExePath = Join-Path $ProjectRoot 'dist\Chimera.exe'
 $InstallerOutput = Join-Path $ProjectRoot 'dist\installer'
 $InstallerPath = Join-Path $InstallerOutput "Chimera-Setup-$Version.exe"
 $ChecksumsPath = Join-Path $InstallerOutput 'SHA256SUMS.txt'
 
+function Invoke-OptionalSigning([string]$TargetPath) {
+    if ($SkipSigning -or -not $CertificateThumbprint) {
+        return
+    }
+    & $SignScript -Path $TargetPath -CertificateThumbprint $CertificateThumbprint -TimestampUrl $TimestampUrl
+    if ($LASTEXITCODE -ne 0) {
+        throw "Signing failed for $TargetPath."
+    }
+}
+
 Push-Location $ProjectRoot
 try {
+    $PolicyArgs = @($ReleaseTools, '--write-trust-policy')
+    if ($SignerSha256) {
+        $PolicyArgs += @('--authenticode-sha256', $SignerSha256)
+    }
+    if ($Ed25519KeyId) {
+        $PolicyArgs += @('--ed25519-key-id', $Ed25519KeyId)
+        if ($Ed25519PublicKeyB64) {
+            $PolicyArgs += @('--ed25519-public-key-b64', $Ed25519PublicKeyB64)
+        } elseif ($Ed25519PrivateKeyPath) {
+            $PolicyArgs += @('--ed25519-private-key-file', $Ed25519PrivateKeyPath)
+        }
+    }
+    if ($AllowPinnedUntrustedRoot) {
+        $PolicyArgs += '--allow-pinned-untrusted-root'
+    }
+    & $Python @PolicyArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Generating build/trusted_update.json failed.'
+    }
+
     if (-not $SkipExecutableBuild) {
-        & $Python (Join-Path $ProjectRoot 'desktop\release_tools.py') --version-resource --build-metadata
+        & $Python $ReleaseTools --version-resource --build-metadata
         if ($LASTEXITCODE -ne 0) {
             throw 'Generating build metadata/version resource failed.'
         }
@@ -106,6 +172,7 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "PyInstaller failed with exit code $LASTEXITCODE."
         }
+        Invoke-OptionalSigning $ExePath
     } elseif (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
         throw 'Cannot skip executable build because dist\Chimera.exe does not exist.'
     }
@@ -138,12 +205,26 @@ try {
             throw "Inno Setup failed with exit code $LASTEXITCODE."
         }
         $StagedInstaller = Join-Path $InstallerStage "Chimera-Setup-$Version.exe"
+        Invoke-OptionalSigning $StagedInstaller
         Move-Item -LiteralPath $StagedInstaller -Destination $InstallerPath -Force
-        & $Python (Join-Path $ProjectRoot 'desktop\release_tools.py') --checksums
-        if ($LASTEXITCODE -ne 0) {
-            throw 'Checksum generation failed.'
+
+        if (-not $SkipReleaseMetadata) {
+            $MetaArgs = @($ReleaseTools, '--checksums', '--manifest', '--channel', $Channel)
+            if ($InstallerOnlyChecksums) {
+                $MetaArgs += '--installer-only'
+            }
+            if ($ReleaseNotesFile) {
+                $MetaArgs += @('--release-notes-file', $ReleaseNotesFile)
+            }
+            if ($Ed25519PrivateKeyPath -and $Ed25519KeyId) {
+                $MetaArgs += @('--sign-manifest', '--ed25519-private-key-file', $Ed25519PrivateKeyPath, '--ed25519-key-id', $Ed25519KeyId)
+            }
+            & $Python @MetaArgs
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Release metadata generation failed.'
+            }
         }
-        if (-not $SkipSmokeTest) {
+        if (-not $SkipSmokeTest -and (Test-Path -LiteralPath $ChecksumsPath -PathType Leaf)) {
             & $Python (Join-Path $ProjectRoot 'desktop\package_smoke_test.py') `
                 --executable $ExePath `
                 --expected-version $Version `
@@ -164,5 +245,7 @@ if (-not $SkipExecutableBuild) {
 }
 if (-not $SkipInstaller) {
     Write-Host "Windows installer built: $InstallerPath"
-    Write-Host "Checksums written: $ChecksumsPath"
+    if (Test-Path -LiteralPath $ChecksumsPath -PathType Leaf) {
+        Write-Host "Checksums written: $ChecksumsPath"
+    }
 }

@@ -98,3 +98,5 @@ CI запускает `pip-audit` по `requirements-prod.lock` и
 - политика по умолчанию (`unconfigured`) работает по принципу fail-closed и
   отклоняет неподписанные пакеты;
 - установка равной или более старой версии (rollback) запрещена.
+- Процесс подписи, каналы и чеклист выпуска описаны в
+  [docs/desktop-updates.md](desktop-updates.md).
