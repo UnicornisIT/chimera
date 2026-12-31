@@ -1,7 +1,8 @@
-"""Оркестрация выбора режима и переключения между SQLite и HTTPS-сервером."""
+"""Оркестрация выбора режима, запуска и восстановления после ошибок подключения."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,9 +23,43 @@ from chimera.desktop.config import (
 from chimera.desktop.local_server import LocalBackendRunner
 
 MODE_LABELS: dict[ClientMode, str] = {
-    ClientMode.LOCAL: "Локальная база SQLite",
-    ClientMode.SERVER: "Сервер Chimera (HTTPS)",
+    ClientMode.LOCAL: "Работать на этом компьютере",
+    ClientMode.SERVER: "Сервер организации",
 }
+
+_SERVER_HINTS: tuple[str, ...] = (
+    "Сервер организации временно недоступен",
+    "Нет подключения к сети или внутренней сети организации",
+    "Неверный HTTPS-адрес или проблема сертификата TLS",
+)
+
+_LOCAL_HINTS: tuple[str, ...] = (
+    "Приложение уже запущено в другом окне на этом компьютере",
+    "Недостаточно прав или свободного места для работы с профилем",
+    "Если проблема повторяется, обратитесь к администратору",
+)
+
+_SENSITIVE_PATTERN = re.compile(
+    r"(?:traceback|file\s+\"|[a-z]:[\\/]|/(?:home|users|var|etc|tmp|opt)/"
+    r"|secret_key|data_encryption\.key|blind_index_key|chimera\.db|select\s+)",
+    re.IGNORECASE,
+)
+
+_LOCAL_FALLBACK_ERROR = (
+    "Не удалось запустить рабочее место на этом компьютере. "
+    "Закройте другие копии приложения и повторите попытку."
+)
+_SERVER_FALLBACK_ERROR = (
+    "Не удалось подключиться к серверу организации. Проверьте сеть, адрес и сертификат HTTPS."
+)
+
+
+def _sanitize_user_error(exc: BaseException, fallback: str) -> str:
+    if isinstance(exc, (ClientConfigError, ConfigError)):
+        message = str(exc).strip()
+        if message and "\n" not in message and not _SENSITIVE_PATTERN.search(message):
+            return message
+    return fallback
 
 
 class BackendRunner(Protocol):
@@ -48,6 +83,16 @@ class LaunchDecision:
     mode: ClientMode
     target_url: str | None = None
     error: str | None = None
+    show_error: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectionErrorState:
+    mode: ClientMode
+    title: str
+    message: str
+    target_url: str
+    hints: tuple[str, ...]
 
 
 class DesktopController:
@@ -81,6 +126,7 @@ class DesktopController:
         self._active_target_url: str | None = None
         self._reconfiguring = False
         self._last_error: str | None = None
+        self._connection_error: ConnectionErrorState | None = None
 
     @property
     def config_dir(self) -> Path:
@@ -102,14 +148,39 @@ class DesktopController:
     def reconfiguring(self) -> bool:
         return self._reconfiguring
 
+    def _set_server_error(self, server_url: str, message: str) -> None:
+        self._last_error = message
+        self._active_mode = ClientMode.SERVER
+        self._active_server_url = server_url
+        self._connection_error = ConnectionErrorState(
+            mode=ClientMode.SERVER,
+            title="Не удалось подключиться к серверу организации",
+            message=message,
+            target_url=server_url,
+            hints=_SERVER_HINTS,
+        )
+
+    def _set_local_error(self, message: str) -> None:
+        self._last_error = message
+        self._active_mode = ClientMode.LOCAL
+        self._connection_error = ConnectionErrorState(
+            mode=ClientMode.LOCAL,
+            title="Не удалось запустить рабочее место",
+            message=message,
+            target_url="",
+            hints=_LOCAL_HINTS,
+        )
+
     def initial_screen(self, *, force_chooser: bool = False) -> LaunchDecision:
         self._last_error = None
+        self._connection_error = None
         try:
             saved = load_client_config(self._config_dir)
-        except ClientConfigError as exc:
-            self._last_error = str(exc)
+        except Exception as exc:
+            message = _sanitize_user_error(exc, "Не удалось прочитать настройки запуска.")
+            self._last_error = message
             self._reconfiguring = False
-            return LaunchDecision(show_chooser=True, mode=ClientMode.LOCAL, error=str(exc))
+            return LaunchDecision(show_chooser=True, mode=ClientMode.LOCAL, error=message)
 
         if saved is None or should_show_chooser(saved, force_chooser=force_chooser):
             self._reconfiguring = force_chooser and saved is not None
@@ -119,28 +190,45 @@ class DesktopController:
             return LaunchDecision(show_chooser=True, mode=ClientMode.LOCAL)
 
         if saved.mode is ClientMode.LOCAL:
-            try:
-                target_url = self._start_local_backend()
-            except (ConfigError, ClientConfigError) as exc:
-                self._last_error = str(exc)
-                return LaunchDecision(show_chooser=True, mode=ClientMode.LOCAL, error=str(exc))
             self._active_mode = ClientMode.LOCAL
             self._active_server_url = saved.server_url
+            try:
+                target_url = self._start_local_backend()
+            except Exception as exc:
+                message = _sanitize_user_error(exc, _LOCAL_FALLBACK_ERROR)
+                self._set_local_error(message)
+                return LaunchDecision(
+                    show_chooser=False,
+                    show_error=True,
+                    mode=ClientMode.LOCAL,
+                    error=message,
+                )
             self._active_target_url = target_url
             return LaunchDecision(show_chooser=False, mode=ClientMode.LOCAL, target_url=target_url)
 
         # Серверный режим не создаёт локальную SQLite и не обращается к PostgreSQL напрямую.
         if saved.server_url is None:
-            message = "Для серверного режима не указан HTTPS-адрес."
-            self._last_error = message
-            return LaunchDecision(show_chooser=True, mode=ClientMode.SERVER, error=message)
+            message = "Для подключения к серверу организации не указан HTTPS-адрес."
+            self._set_server_error("", message)
+            return LaunchDecision(
+                show_chooser=False,
+                show_error=True,
+                mode=ClientMode.SERVER,
+                error=message,
+            )
         try:
             normalized = validate_server_url(saved.server_url)
             self._server_verifier(normalized)
-        except ClientConfigError as exc:
-            self._last_error = str(exc)
-            self._active_server_url = saved.server_url
-            return LaunchDecision(show_chooser=True, mode=ClientMode.SERVER, error=str(exc))
+        except Exception as exc:
+            message = _sanitize_user_error(exc, _SERVER_FALLBACK_ERROR)
+            self._set_server_error(saved.server_url, message)
+            return LaunchDecision(
+                show_chooser=False,
+                show_error=True,
+                mode=ClientMode.SERVER,
+                target_url=saved.server_url,
+                error=message,
+            )
         self.stop_local_backend()
         self._active_mode = ClientMode.SERVER
         self._active_server_url = normalized
@@ -161,6 +249,80 @@ class DesktopController:
         if runner is not None:
             runner.stop()
 
+    def get_startup_state(self) -> dict[str, object]:
+        return {
+            "version": app_version(),
+            "status": "Запуск приложения…",
+            "mode": self._active_mode.value,
+        }
+
+    def get_connection_state(self) -> dict[str, object]:
+        error = self._connection_error
+        if error is None:
+            return {
+                "mode": self._active_mode.value,
+                "title": "Не удалось подключиться к серверу организации",
+                "message": "Проверьте соединение и повторите попытку.",
+                "url": "",
+                "hints": list(_SERVER_HINTS),
+            }
+        return {
+            "mode": error.mode.value,
+            "title": error.title,
+            "message": error.message,
+            "url": error.target_url if error.mode is ClientMode.SERVER else "",
+            "hints": list(error.hints),
+        }
+
+    def retry_connection(self) -> dict[str, object]:
+        mode = (
+            self._connection_error.mode if self._connection_error is not None else self._active_mode
+        )
+        if mode is ClientMode.SERVER:
+            raw_url = (
+                self._connection_error.target_url
+                if self._connection_error is not None and self._connection_error.target_url
+                else (self._active_server_url or "")
+            )
+            if not raw_url:
+                try:
+                    saved = load_client_config(self._config_dir)
+                except Exception:
+                    saved = None
+                raw_url = saved.server_url if saved is not None and saved.server_url else ""
+            try:
+                normalized = validate_server_url(raw_url)
+                self._server_verifier(normalized)
+            except Exception as exc:
+                message = _sanitize_user_error(exc, _SERVER_FALLBACK_ERROR)
+                self._set_server_error(raw_url, message)
+                return {"ok": False, "error": message}
+
+            self.stop_local_backend()
+            self._connection_error = None
+            self._last_error = None
+            self._active_mode = ClientMode.SERVER
+            self._active_server_url = normalized
+            self._active_target_url = normalized
+            if self._on_navigate is not None:
+                self._on_navigate(normalized)
+            return {"ok": True, "mode": ClientMode.SERVER.value, "target_url": normalized}
+
+        try:
+            target_url = self._start_local_backend()
+        except Exception as exc:
+            message = _sanitize_user_error(exc, _LOCAL_FALLBACK_ERROR)
+            self._set_local_error(message)
+            return {"ok": False, "error": message}
+
+        self._connection_error = None
+        self._last_error = None
+        self._active_mode = ClientMode.LOCAL
+        self._active_target_url = target_url
+        if self._on_navigate is not None:
+            self._on_navigate(target_url)
+        return {"ok": True, "mode": ClientMode.LOCAL.value, "target_url": target_url}
+
     def get_state(self) -> dict[str, object]:
         try:
             saved = load_client_config(self._config_dir)
@@ -174,7 +336,7 @@ class DesktopController:
                 saved.server_url if saved is not None and saved.server_url else ""
             )
         else:
-            # На первом запуске или при выключенном запоминании всегда выбран SQLite по умолчанию.
+            # На первом запуске или при выключенном запоминании всегда выбран локальный режим.
             mode = ClientMode.LOCAL
             remember = True
             server_url = self._active_server_url or (
@@ -209,7 +371,7 @@ class DesktopController:
         if mode is ClientMode.SERVER:
             raw_url = payload.get("server_url", "")
             if not isinstance(raw_url, str):
-                return {"ok": False, "error": "Введите корректный HTTPS-адрес сервера Chimera."}
+                return {"ok": False, "error": "Введите корректный HTTPS-адрес сервера организации."}
             try:
                 normalized_url = validate_server_url(raw_url)
                 self._server_verifier(normalized_url)
@@ -219,9 +381,10 @@ class DesktopController:
                         mode=ClientMode.SERVER, server_url=normalized_url, remember=remember
                     ),
                 )
-            except ClientConfigError as exc:
-                self._last_error = str(exc)
-                return {"ok": False, "error": str(exc)}
+            except Exception as exc:
+                message = _sanitize_user_error(exc, _SERVER_FALLBACK_ERROR)
+                self._last_error = message
+                return {"ok": False, "error": message}
 
             # Переключение на сервер останавливает loopback-процесс, но не трогает локальную базу.
             self.stop_local_backend()
@@ -230,11 +393,12 @@ class DesktopController:
             self._active_target_url = normalized_url
             self._reconfiguring = False
             self._last_error = None
+            self._connection_error = None
             if self._on_navigate is not None:
                 self._on_navigate(normalized_url)
             return {"ok": True, "mode": ClientMode.SERVER.value, "target_url": normalized_url}
 
-        # В локальном режиме URL сервера не требуется и не проверяется.
+        # В локальном режиме адрес сервера не требуется и не проверяется.
         preserved_server_url = existing.server_url if existing is not None else None
         try:
             save_client_config(
@@ -246,15 +410,17 @@ class DesktopController:
                 ),
             )
             target_url = self._start_local_backend()
-        except (ClientConfigError, ConfigError) as exc:
-            self._last_error = str(exc)
-            return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            message = _sanitize_user_error(exc, _LOCAL_FALLBACK_ERROR)
+            self._last_error = message
+            return {"ok": False, "error": message}
 
         self._active_mode = ClientMode.LOCAL
         self._active_server_url = preserved_server_url
         self._active_target_url = target_url
         self._reconfiguring = False
         self._last_error = None
+        self._connection_error = None
         if self._on_navigate is not None:
             self._on_navigate(target_url)
         return {"ok": True, "mode": ClientMode.LOCAL.value, "target_url": target_url}
@@ -274,7 +440,7 @@ class DesktopController:
         self._last_error = None
         if self._on_open_chooser is not None:
             self._on_open_chooser()
-        return {"ok": True}
+        return {"ok": True, "target_url": "/"}
 
     def cancel(self) -> dict[str, object]:
         if self._reconfiguring and self._active_target_url is not None:
@@ -298,6 +464,15 @@ class ModeChooserApi:
 
     def get_state(self) -> dict[str, object]:
         return self._controller.get_state()
+
+    def get_startup_state(self) -> dict[str, object]:
+        return self._controller.get_startup_state()
+
+    def get_connection_state(self) -> dict[str, object]:
+        return self._controller.get_connection_state()
+
+    def retry_connection(self) -> dict[str, object]:
+        return self._controller.retry_connection()
 
     def submit_choice(self, payload: Mapping[str, object]) -> dict[str, object]:
         return self._controller.submit_choice(payload)

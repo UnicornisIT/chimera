@@ -19,7 +19,7 @@ from chimera.desktop.launcher import DesktopController, ModeChooserApi
 
 def _run_prototype(controller: DesktopController, *, force_chooser: bool) -> int:
     decision = controller.initial_screen(force_chooser=force_chooser)
-    if not decision.show_chooser and decision.target_url is not None:
+    if not decision.show_chooser and not decision.show_error and decision.target_url is not None:
         print(f"Режим: {decision.mode.value}. Адрес: {decision.target_url}")
         if controller.backend is None:
             controller.shutdown()
@@ -37,9 +37,10 @@ def _run_prototype(controller: DesktopController, *, force_chooser: bool) -> int
         server = cast(ThreadedWSGIServer, make_server(LOOPBACK, 0, app, threaded=True))
         authority = f"{LOOPBACK}:{server.server_port}"
         server.app = create_chooser_app(controller, authority=authority)
-        chooser_url = f"http://{authority}/"
-        print(f"Окно выбора режима открыто на {chooser_url}")
-        webbrowser.open(chooser_url)
+        path = "/connection_error.html" if decision.show_error else "/"
+        ui_url = f"http://{authority}{path}"
+        print(f"Окно выбора режима открыто на {ui_url}")
+        webbrowser.open(ui_url)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
@@ -62,7 +63,9 @@ def _run_webview(config_dir: Path, data_dir: Path | None, *, force_chooser: bool
         return 2
 
     window_holder: list[Any] = []
+    startup_uri = (UI_DIR / "startup.html").as_uri()
     chooser_uri = (UI_DIR / "setup.html").as_uri()
+    error_uri = (UI_DIR / "connection_error.html").as_uri()
 
     def navigate(target_url: str) -> None:
         if window_holder:
@@ -83,22 +86,31 @@ def _run_webview(config_dir: Path, data_dir: Path | None, *, force_chooser: bool
         on_open_chooser=show_chooser,
         on_close=close_window,
     )
-    decision = active.initial_screen(force_chooser=force_chooser)
-    start_url = (
-        chooser_uri if decision.show_chooser or not decision.target_url else decision.target_url
-    )
     api = ModeChooserApi(active)
     window = webview.create_window(
         "Chimera",
-        start_url,
+        startup_uri,
         js_api=api,
         width=760,
         height=600,
         min_size=(460, 420),
     )
     window_holder.append(window)
+
+    def bootstrap() -> None:
+        try:
+            decision = active.initial_screen(force_chooser=force_chooser)
+            if decision.show_error:
+                navigate(error_uri)
+            elif decision.show_chooser or not decision.target_url:
+                navigate(chooser_uri)
+            else:
+                navigate(decision.target_url)
+        except Exception:
+            navigate(error_uri)
+
     try:
-        webview.start(gui="edgechromium" if sys.platform == "win32" else None)
+        webview.start(bootstrap, gui="edgechromium" if sys.platform == "win32" else None)
     finally:
         active.shutdown()
     return 0

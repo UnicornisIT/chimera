@@ -1,4 +1,4 @@
-"""Локальный HTTP-прототип экрана выбора режима для проверки и отладки без pywebview."""
+"""Локальный HTTP-прототип экранов запуска, выбора режима и восстановления."""
 
 from __future__ import annotations
 
@@ -42,20 +42,41 @@ def create_chooser_app(controller: DesktopController, *, authority: str | None =
         response.headers.setdefault("Cache-Control", "no-store")
         return response
 
+    def _serve_ui(filename: str) -> Any:
+        _check_loopback()
+        return send_from_directory(UI_DIR, filename)
+
     @app.get("/")
     def index() -> Any:
-        _check_loopback()
-        return send_from_directory(UI_DIR, "setup.html")
+        return _serve_ui("setup.html")
 
     @app.get("/setup.css")
     def setup_css() -> Any:
-        _check_loopback()
-        return send_from_directory(UI_DIR, "setup.css")
+        return _serve_ui("setup.css")
 
     @app.get("/setup.js")
     def setup_js() -> Any:
-        _check_loopback()
-        return send_from_directory(UI_DIR, "setup.js")
+        return _serve_ui("setup.js")
+
+    @app.get("/startup.html")
+    def startup_html() -> Any:
+        return _serve_ui("startup.html")
+
+    @app.get("/startup.js")
+    def startup_js() -> Any:
+        return _serve_ui("startup.js")
+
+    @app.get("/system.css")
+    def system_css() -> Any:
+        return _serve_ui("system.css")
+
+    @app.get("/connection_error.html")
+    def connection_error_html() -> Any:
+        return _serve_ui("connection_error.html")
+
+    @app.get("/connection_error.js")
+    def connection_error_js() -> Any:
+        return _serve_ui("connection_error.js")
 
     @app.get("/favicon.ico")
     def favicon() -> Any:
@@ -72,6 +93,16 @@ def create_chooser_app(controller: DesktopController, *, authority: str | None =
         _check_loopback()
         return jsonify(controller.get_state())
 
+    @app.get("/api/startup-state")
+    def api_startup_state() -> Any:
+        _check_loopback()
+        return jsonify(controller.get_startup_state())
+
+    @app.get("/api/connection-state")
+    def api_connection_state() -> Any:
+        _check_loopback()
+        return jsonify(controller.get_connection_state())
+
     @app.post("/api/submit")
     def api_submit() -> Any:
         _check_loopback()
@@ -81,6 +112,19 @@ def create_chooser_app(controller: DesktopController, *, authority: str | None =
             return jsonify({"ok": False, "error": "Некорректный запрос формы."}), 400
         result = controller.submit_choice(payload)
         return jsonify(result), (200 if result.get("ok") else 400)
+
+    @app.post("/api/retry")
+    def api_retry() -> Any:
+        _check_loopback()
+        _check_origin()
+        result = controller.retry_connection()
+        return jsonify(result), (200 if result.get("ok") else 400)
+
+    @app.post("/api/open-chooser")
+    def api_open_chooser() -> Any:
+        _check_loopback()
+        _check_origin()
+        return jsonify(controller.open_mode_chooser())
 
     @app.post("/api/cancel")
     def api_cancel() -> Any:

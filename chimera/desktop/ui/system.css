@@ -1,0 +1,219 @@
+:root {
+  color-scheme: light dark;
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --bg-canvas: light-dark(#f4f6fb, #101520);
+  --bg-surface: light-dark(#fff, #182130);
+  --bg-subtle: light-dark(#f1f4f8, #1f2a3b);
+  --text-primary: light-dark(#172138, #edf2fb);
+  --text-muted: light-dark(#5e6b80, #a1afc4);
+  --border: light-dark(#dde3ee, #354258);
+  --accent: light-dark(#394fbd, #a9b8ff);
+  --accent-control: light-dark(#4158ce, #435fc4);
+  --accent-control-hover: light-dark(#3348b6, #3a53b1);
+  --accent-soft: light-dark(#e9eeff, #293960);
+  --on-accent: #fff;
+  --danger: light-dark(#9e283d, #ffabb5);
+  --danger-soft: light-dark(#fff0f2, #452731);
+  --radius-sm: 7px;
+  --radius-md: 12px;
+  font-family: var(--font-ui);
+}
+
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.system-view {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px;
+  text-align: center;
+}
+
+.system-logo {
+  display: block;
+  width: 72px;
+  height: 72px;
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  object-fit: contain;
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--accent-control) 18%, transparent);
+}
+
+h1 {
+  margin: 18px 0 6px;
+  font-size: 24px;
+  line-height: 1.25;
+  letter-spacing: -0.4px;
+}
+
+p {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.startup-version {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.system-progress {
+  width: 190px;
+  height: 4px;
+  margin-top: 22px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--border);
+}
+
+.system-progress i {
+  display: block;
+  width: 45%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-control);
+  animation: loading 1.15s ease-in-out infinite;
+}
+
+.error-view {
+  max-width: 620px;
+  margin: 0 auto;
+}
+
+.error-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.error-icon svg {
+  width: 28px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.target-url {
+  max-width: 520px;
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.error-message {
+  max-width: 540px;
+  color: var(--text-muted);
+}
+
+.error-hints {
+  max-width: 500px;
+  margin: 18px 0 22px;
+  padding-left: 20px;
+  color: var(--text-muted);
+  text-align: left;
+  line-height: 1.75;
+}
+
+.system-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.button {
+  min-height: 38px;
+  padding: 8px 18px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font: 600 13.5px var(--font-ui);
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.button.primary {
+  background: var(--accent-control);
+  color: var(--on-accent);
+}
+
+.button.primary:hover {
+  background: var(--accent-control-hover);
+}
+
+.button.secondary {
+  border-color: var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.button.secondary:hover {
+  background: var(--bg-subtle);
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.inline-status {
+  min-height: 20px;
+  margin-top: 14px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.inline-status.is-error {
+  color: var(--danger);
+}
+
+[hidden] { display: none !important; }
+
+@keyframes loading {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(330%); }
+}
+
+@media (max-width: 480px) {
+  .system-view { padding: 24px 18px; }
+  .system-actions { width: 100%; flex-direction: column-reverse; }
+  .button { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
