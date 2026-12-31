@@ -32,6 +32,12 @@ def dashboard() -> Any:
     return render_template("dashboard.html", cards=cards)
 
 
+@bp.get("/about")
+@login_required
+def about() -> Any:
+    return render_template("about.html")
+
+
 @bp.get("/no-organization")
 def no_organization() -> Any:
     if state().user is None:

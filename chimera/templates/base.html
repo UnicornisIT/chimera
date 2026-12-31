@@ -61,6 +61,7 @@
                     </summary>
                     <nav class="user-menu-links" id="account-links" aria-label="Действия с учётной записью">
                         <a href="{{ url_for('auth.profile') }}"{% if endpoint == 'auth.profile' %} aria-current="page"{% endif %}>Профиль</a>
+                        <a href="{{ url_for('main.about') }}"{% if endpoint == 'main.about' %} aria-current="page"{% endif %}>О приложении</a>
                         <a href="{{ url_for('auth.change_password') }}"{% if endpoint == 'auth.change_password' %} aria-current="page"{% endif %}>Сменить пароль</a>
                         <form method="post" action="{{ url_for('auth.logout') }}">
                             {{ csrf_field() }}
@@ -83,7 +84,7 @@
             {% block content %}{% endblock %}
             {% if authenticated %}
             <footer class="app-footer">
-                © {{ app_metadata.name }} {{ app_version }} · Разработчик: <a href="{{ app_metadata.github_url }}" rel="noopener">{{ app_metadata.developer_name }}</a>
+                © {{ app_metadata.name }} {{ app_version }} · <a href="{{ url_for('main.about') }}">О приложении</a> · Разработчик: <a href="{{ app_metadata.github_url }}" rel="noopener">{{ app_metadata.developer_name }}</a>
             </footer>
             {% endif %}
         </main>
@@ -100,5 +101,6 @@
     <script src="{{ url_for('static', filename='js/forms.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/user-menu.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/desktop-mode.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/desktop-updater.js') }}" defer></script>
 </body>
 </html>

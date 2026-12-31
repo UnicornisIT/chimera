@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 from werkzeug.serving import ThreadedWSGIServer, make_server
 
 from chimera.core.config import LOOPBACK, PROJECT_ROOT, ConfigError, load_settings
+from chimera.core.metadata import app_version
 from chimera.desktop.chooser_web import create_chooser_app
 from chimera.desktop.config import (
     ClientConfig,
@@ -43,6 +44,11 @@ from chimera.desktop.runtime import (
     read_build_metadata,
     show_native_error,
     verify_bundled_resources,
+)
+from chimera.desktop.updater import (
+    STARTUP_CHECK_DELAY_SECONDS,
+    DesktopUpdateManager,
+    load_bundled_trust_policy,
 )
 
 log = logging.getLogger("chimera.desktop")
@@ -265,7 +271,13 @@ def _run_prototype(controller: DesktopController, *, force_chooser: bool) -> int
     return 0
 
 
-def _run_webview(config_dir: Path, data_dir: Path | None, *, force_chooser: bool) -> int:
+def _run_webview(
+    config_dir: Path,
+    data_dir: Path | None,
+    *,
+    force_chooser: bool,
+    skip_update: bool = False,
+) -> int:
     if sys.platform == "win32" and not is_webview2_available():
         message = (
             "Не найден компонент Microsoft Edge WebView2 Runtime.\n\n"
@@ -288,11 +300,14 @@ def _run_webview(config_dir: Path, data_dir: Path | None, *, force_chooser: bool
         return 2
 
     window_holder: list[Any] = []
+    target_holder: list[str] = []
+    timer_holder: list[threading.Timer] = []
     ui_server: ThreadedWSGIServer | None = None
     ui_thread: threading.Thread | None = None
     cleanup_done = threading.Event()
 
     def navigate(target_url: str) -> None:
+        target_holder[:] = [target_url]
         if window_holder:
             window_holder[0].load_url(target_url)
 
@@ -303,6 +318,18 @@ def _run_webview(config_dir: Path, data_dir: Path | None, *, force_chooser: bool
         on_open_chooser=lambda: navigate(chooser_url),
         on_close=lambda: window_holder[0].destroy() if window_holder else None,
     )
+    try:
+        trust_policy = load_bundled_trust_policy()
+    except Exception:
+        log.warning("Bundled update trust policy is invalid; using fail-closed unconfigured mode")
+        trust_policy = None
+    update_manager = DesktopUpdateManager(
+        config_dir=config_dir,
+        current_version=app_version(),
+        trust_policy=trust_policy,
+    )
+    update_manager.cleanup_stale_downloads()
+
     try:
         ui_server, ui_thread, authority = _start_ui_server(active)
     except OSError:
@@ -319,11 +346,15 @@ def _run_webview(config_dir: Path, data_dir: Path | None, *, force_chooser: bool
         if cleanup_done.is_set():
             return
         cleanup_done.set()
+        for timer in list(timer_holder):
+            timer.cancel()
+        timer_holder.clear()
+        update_manager.shutdown()
         active.shutdown()
         _stop_ui_server(ui_server, ui_thread)
 
     atexit.register(cleanup)
-    api = ModeChooserApi(active)
+    api = ModeChooserApi(active, update_manager=update_manager)
     window = webview.create_window(
         "Chimera",
         startup_url,
@@ -339,6 +370,44 @@ def _run_webview(config_dir: Path, data_dir: Path | None, *, force_chooser: bool
         with suppress(Exception):
             closing += cleanup
 
+    updater_script_path = (
+        Path(__file__).resolve().parents[1] / "static" / "js" / "desktop-updater.js"
+    )
+
+    def inject_updater_ui() -> None:
+        try:
+            current_url = str(window.get_current_url() or "")
+            if not current_url:
+                return
+            current_parts = urlsplit(current_url)
+            current_origin = (current_parts.scheme, current_parts.netloc)
+            allowed_origins: set[tuple[str, str]] = {("http", authority)}
+            for candidate_url in target_holder:
+                parsed = urlsplit(candidate_url)
+                if parsed.scheme in {"http", "https"} and parsed.netloc:
+                    allowed_origins.add((parsed.scheme, parsed.netloc))
+            if current_origin not in allowed_origins or current_url in {startup_url, chooser_url}:
+                return
+            if not updater_script_path.is_file():
+                return
+            script = updater_script_path.read_text(encoding="utf-8")
+            window.evaluate_js(script)
+        except Exception:
+            log.warning("Could not initialize bundled desktop update UI")
+
+    loaded = getattr(events, "loaded", None)
+    if loaded is not None:
+        with suppress(Exception):
+            loaded += inject_updater_ui
+
+    def schedule_startup_update_check() -> None:
+        if skip_update or cleanup_done.is_set():
+            return
+        timer = threading.Timer(STARTUP_CHECK_DELAY_SECONDS, update_manager.schedule_startup_check)
+        timer.daemon = True
+        timer_holder.append(timer)
+        timer.start()
+
     def bootstrap() -> None:
         try:
             decision = active.initial_screen(force_chooser=force_chooser)
@@ -348,6 +417,7 @@ def _run_webview(config_dir: Path, data_dir: Path | None, *, force_chooser: bool
                 navigate(chooser_url)
             else:
                 navigate(decision.target_url)
+            schedule_startup_update_check()
         except Exception as exc:
             log.error("Desktop bootstrap failed (%s)", type(exc).__name__)
             navigate(error_url)
@@ -381,6 +451,11 @@ def run_desktop_client(argv: list[str] | None = None) -> int:
         type=Path,
         default=None,
         help="каталог данных локальной SQLite",
+    )
+    parser.add_argument(
+        "--skip-update",
+        action="store_true",
+        help="пропустить фоновую проверку обновлений при этом запуске",
     )
     parser.add_argument(
         "--prototype",
@@ -442,7 +517,12 @@ def run_desktop_client(argv: list[str] | None = None) -> int:
         if args.prototype:
             controller = DesktopController(config_dir=config_dir, data_dir=args.data_dir)
             return _run_prototype(controller, force_chooser=args.choose_mode)
-        return _run_webview(config_dir, args.data_dir, force_chooser=args.choose_mode)
+        return _run_webview(
+            config_dir,
+            args.data_dir,
+            force_chooser=args.choose_mode,
+            skip_update=args.skip_update,
+        )
     finally:
         guard.release()
         close_desktop_logging()

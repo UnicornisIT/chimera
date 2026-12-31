@@ -55,6 +55,7 @@ _REQUIRED_MIGRATIONS: tuple[str, ...] = (
 _REQUIRED_STATIC_FILES: tuple[str, ...] = (
     "favicon.ico",
     "images/chimera-head.png",
+    "js/desktop-updater.js",
 )
 
 RegistryReader = Callable[[str, str, str], str | None]

@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}О приложении{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>О приложении</h1>
+        <p>{{ app_metadata.name }} — рабочее место куратора учебных групп.</p>
+    </div>
+</div>
+
+<section class="panel" aria-labelledby="about-info-title">
+    <h2 id="about-info-title">Сведения о версии</h2>
+    <dl class="about-meta">
+        <div>
+            <dt>Название</dt>
+            <dd>{{ app_metadata.name }}</dd>
+        </div>
+        <div>
+            <dt>Версия</dt>
+            <dd>{{ app_version }}</dd>
+        </div>
+        <div>
+            <dt>Разработчик</dt>
+            <dd>{{ app_metadata.developer_name }}</dd>
+        </div>
+        <div>
+            <dt>Ресурсы</dt>
+            <dd class="about-links">
+                <a href="{{ app_metadata.repository_url }}" target="_blank" rel="noopener noreferrer">GitHub</a>
+                <a href="{{ app_metadata.telegram_url }}" target="_blank" rel="noopener noreferrer">Telegram</a>
+                <a href="mailto:{{ app_metadata.developer_email }}">{{ app_metadata.developer_email }}</a>
+            </dd>
+        </div>
+    </dl>
+</section>
+
+<section class="panel" aria-labelledby="desktop-updates-title" data-desktop-updates>
+    <h2 id="desktop-updates-title">Обновления приложения</h2>
+    <p class="muted small">
+        Проверка выполняется автоматически без блокировки работы. Скачивание начинается только по вашему выбору;
+        пакеты проверяются на целостность и подлинность издателя.
+    </p>
+
+    <div class="update-cards" data-desktop-only hidden>
+        <section class="update-card" data-update-card="stable" aria-labelledby="update-stable-title">
+            <div class="update-card-header">
+                <div>
+                    <h3 id="update-stable-title">Стабильные обновления</h3>
+                    <p class="muted small">Рекомендуемые выпуски из официального источника Chimera.</p>
+                </div>
+                <span class="badge badge-info" data-update-badge>Не проверено</span>
+            </div>
+            <p class="update-card-meta small muted">
+                Текущая версия: <strong data-update-current>{{ app_version }}</strong>
+                <span data-update-last-checked></span>
+            </p>
+            <p class="update-card-status" data-update-status role="status">
+                Проверка обновлений ещё не выполнялась.
+            </p>
+            <div class="release-notes" data-update-notes aria-label="Описание изменений" tabindex="0" hidden></div>
+            <progress class="update-progress" data-update-progress max="100" value="0" aria-label="Ход загрузки обновления" hidden></progress>
+            <div class="form-actions">
+                <button type="button" class="btn btn-secondary" data-check-update>Проверить обновления</button>
+                <button type="button" class="btn btn-primary" data-download-update hidden>Скачать обновление</button>
+                <button type="button" class="btn btn-secondary" data-dismiss-update hidden>Напомнить позже</button>
+            </div>
+        </section>
+
+        <section class="update-card" data-update-card="preview" aria-labelledby="update-preview-title">
+            <div class="update-card-header">
+                <div>
+                    <h3 id="update-preview-title">Предварительные обновления</h3>
+                    <p class="muted small">Тестовые выпуски (alpha, beta, rc). Могут содержать ошибки.</p>
+                </div>
+                <span class="badge badge-info" data-update-badge>Не проверено</span>
+            </div>
+            <p class="update-card-meta small muted">
+                Текущая версия: <strong data-update-current>{{ app_version }}</strong>
+                <span data-update-last-checked></span>
+            </p>
+            <p class="update-card-status" data-update-status role="status">
+                Проверка обновлений ещё не выполнялась.
+            </p>
+            <div class="release-notes" data-update-notes aria-label="Описание изменений" tabindex="0" hidden></div>
+            <progress class="update-progress" data-update-progress max="100" value="0" aria-label="Ход загрузки обновления" hidden></progress>
+            <div class="form-actions">
+                <button type="button" class="btn btn-secondary" data-check-update>Проверить обновления</button>
+                <button type="button" class="btn btn-primary" data-download-update hidden>Скачать обновление</button>
+                <button type="button" class="btn btn-secondary" data-dismiss-update hidden>Напомнить позже</button>
+            </div>
+        </section>
+    </div>
+
+    <div class="update-browser-note" data-browser-only>
+        <p class="muted">
+            Проверка и загрузка обновлений Windows-клиента доступны внутри настольного приложения Chimera.
+            Серверная версия обновляется администратором отдельно.
+        </p>
+    </div>
+</section>
+{% endblock %}

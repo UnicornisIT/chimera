@@ -162,3 +162,143 @@ body:has(.confirm-dialog[open]) { overflow: hidden; }
 
 .btn.is-submitting { opacity: .65; cursor: progress; }
 .btn.is-submitting::after { content: " · Выполняется…"; }
+
+.about-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--space-4);
+  margin: 0;
+}
+.about-meta dt {
+  color: var(--text-muted);
+  font-size: var(--font-small);
+  margin-bottom: var(--space-1);
+}
+.about-meta dd {
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.update-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+.update-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+.update-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.update-card-header h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.update-card-header p,
+.update-card-meta,
+.update-card-status {
+  margin: 0;
+}
+.update-card-status {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.update-card .form-actions {
+  margin-top: auto;
+  padding-top: var(--space-2);
+}
+.update-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.update-browser-note {
+  margin-top: var(--space-3);
+}
+.badge-danger {
+  --status-text: var(--danger);
+  --status-bg: var(--danger-soft);
+  --status-border: var(--danger-border);
+}
+
+.release-notes {
+  max-height: 280px;
+  overflow: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--font-small);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.release-notes[hidden] { display: none; }
+.release-notes :is(h3, h4, h5, h6) { margin: var(--space-3) 0 var(--space-1); line-height: 1.3; }
+.release-notes > :first-child { margin-top: 0; }
+.release-notes > :last-child { margin-bottom: 0; }
+.release-notes p { margin: var(--space-2) 0; }
+.release-notes :is(ul, ol) { margin: var(--space-2) 0; padding-inline-start: var(--space-5); }
+.release-notes code {
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: .9em;
+}
+.release-notes blockquote {
+  margin: var(--space-2) 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid var(--accent);
+  color: var(--text-secondary);
+}
+
+.desktop-update-notice {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 1000;
+  width: min(400px, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md, 0 8px 24px rgb(0 0 0 / .16));
+}
+.desktop-update-notice-title {
+  margin: 0 0 var(--space-1);
+  font-weight: 600;
+}
+.desktop-update-notice-body {
+  margin: 0 0 var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  overflow-wrap: anywhere;
+}
+.desktop-update-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+@media print {
+  .desktop-update-notice { display: none; }
+}

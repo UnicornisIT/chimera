@@ -827,8 +827,24 @@ def test_client_config_rejects_update_source_overrides(
 
 
 def test_ui_api_and_routes_expose_no_update_override_or_installer_exec(tmp_path: Path) -> None:
+    expected_api_methods = {
+        "cancel",
+        "check_for_update",
+        "dismiss_update_notice",
+        "download_update",
+        "get_client_info",
+        "get_connection_state",
+        "get_startup_state",
+        "get_state",
+        "get_update_channels",
+        "get_update_status",
+        "open_mode_chooser",
+        "retry_connection",
+        "submit_choice",
+    }
     api_methods = {name for name in dir(ModeChooserApi) if not name.startswith("_")}
-    assert not any("update" in name or "install" in name or "trust" in name for name in api_methods)
+    assert api_methods == expected_api_methods
+    assert not any("install" in name or "trust" in name or "tls" in name for name in api_methods)
 
     controller = DesktopController(config_dir=tmp_path / "cfg", data_dir=tmp_path / "data")
     app = create_chooser_app(controller, authority="127.0.0.1:59301")

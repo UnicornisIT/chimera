@@ -22,6 +22,7 @@ from chimera.desktop.config import (
     validate_server_url,
 )
 from chimera.desktop.local_server import LocalBackendRunner
+from chimera.desktop.updater import DesktopUpdateManager, disabled_update_status
 
 MODE_LABELS: dict[ClientMode, str] = {
     ClientMode.LOCAL: "Работать на этом компьютере",
@@ -471,8 +472,14 @@ class DesktopController:
 class ModeChooserApi:
     """Мост pywebview с минимальным набором методов для стартового окна и настроек."""
 
-    def __init__(self, controller: DesktopController) -> None:
+    def __init__(
+        self,
+        controller: DesktopController,
+        *,
+        update_manager: DesktopUpdateManager | None = None,
+    ) -> None:
         self._controller = controller
+        self._update_manager = update_manager
 
     def get_state(self) -> dict[str, object]:
         return self._controller.get_state()
@@ -497,3 +504,36 @@ class ModeChooserApi:
 
     def cancel(self) -> dict[str, object]:
         return self._controller.cancel()
+
+    def get_update_status(self, channel: str = "") -> dict[str, object]:
+        if self._update_manager is None:
+            resolved = channel if channel in {"stable", "preview"} else "stable"
+            return disabled_update_status(resolved, app_version())
+        return self._update_manager.get_status(channel)
+
+    def get_update_channels(self) -> dict[str, dict[str, object]]:
+        if self._update_manager is None:
+            version = app_version()
+            return {
+                "stable": disabled_update_status("stable", version),
+                "preview": disabled_update_status("preview", version),
+            }
+        return self._update_manager.get_channels()
+
+    def check_for_update(self, channel: str = "") -> dict[str, object]:
+        if self._update_manager is None:
+            resolved = channel if channel in {"stable", "preview"} else "stable"
+            return disabled_update_status(resolved, app_version())
+        return self._update_manager.check(channel, background=False)
+
+    def download_update(self, channel: str = "") -> dict[str, object]:
+        if self._update_manager is None:
+            resolved = channel if channel in {"stable", "preview"} else "stable"
+            return disabled_update_status(resolved, app_version())
+        return self._update_manager.download(channel)
+
+    def dismiss_update_notice(self, channel: str = "") -> dict[str, object]:
+        if self._update_manager is None:
+            resolved = channel if channel in {"stable", "preview"} else "stable"
+            return disabled_update_status(resolved, app_version())
+        return self._update_manager.dismiss_notice(channel)
