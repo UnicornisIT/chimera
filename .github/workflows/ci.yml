@@ -267,13 +267,19 @@ jobs:
           ! grep -qi '^set-cookie:' health-headers.txt
           admin_code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost/admin/)
           test "$admin_code" = "302"
-          test -z "$(docker compose -f deploy/docker-compose.yml --env-file .env port db 5432 2>/dev/null || true)"
+          for svc in db app; do
+            cid=$(docker compose -f deploy/docker-compose.yml --env-file .env ps -q "$svc")
+            test -n "$cid"
+            test -z "$(docker inspect -f '{{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{$p}}{{end}}{{end}}' "$cid")"
+          done
       - name: Проверить HTTPS-overlay (TLS с тестовым CA)
         run: |
           TLS_DIR="${RUNNER_TEMP}/chimera-tls"
           mkdir -p "$TLS_DIR"
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
             -subj "/CN=Chimera CI Test CA" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign" \
             -keyout "$TLS_DIR/ca.key" -out "$TLS_DIR/ca.pem"
           cat > "$TLS_DIR/ext.cnf" <<'EOF'
           basicConstraints=CA:FALSE
@@ -320,7 +326,11 @@ jobs:
           rcode=$(curl -s -o /dev/null -w '%{http_code}' -D redir-headers.txt http://127.0.0.1:8080/login)
           test "$rcode" = "301"
           grep -qi '^location: https://chimera\.test:8443/login' redir-headers.txt
-          test -z "$($compose port db 5432 2>/dev/null || true)"
+          for svc in db app; do
+            cid=$($compose ps -q "$svc")
+            test -n "$cid"
+            test -z "$(docker inspect -f '{{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{$p}}{{end}}{{end}}' "$cid")"
+          done
           $compose restart
           $compose up -d --wait --wait-timeout 180
           curl -sf --cacert "$TLS_DIR/ca.pem" --resolve chimera.test:8443:127.0.0.1 \

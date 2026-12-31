@@ -229,11 +229,14 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml -
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml --env-file .env exec app python -m chimera status
 ```
 
-Убедитесь, что `db` не публикует порт 5432 на хосте:
+Убедитесь, что `db` и `app` не публикуют порты на хосте:
 
 ```bash
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml --env-file .env port db 5432
-# Вывод должен быть пустым.
+for svc in db app; do
+  cid=$(docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml --env-file .env ps -q "$svc")
+  docker inspect -f '{{.Name}}: {{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{$p}} {{end}}{{end}}' "$cid"
+done
+# После двоеточия для db и app не должно быть ни одного порта.
 ```
 
 ## 6. Многопользовательский доступ
