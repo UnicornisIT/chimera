@@ -81,7 +81,9 @@
 | `powershell -ExecutionPolicy Bypass -File .\build_windows_desktop.ps1` | **PASS** (`.venv-desktop`, PyInstaller, Inno Setup 6.7.3, `SHA256SUMS.txt`) |
 | `desktop/package_smoke_test.py` (очищенный `PATH` без Python) | **PASS** (`resources.ok`, `bundle_dir_rejected`, `first_run_http_status=200`, `backend_stopped_port_closed`, `reopen_http_status=200`, `future_revision_rejected`, `future_db_unchanged`, `diagnostics_redacted`, PE/SHA-256 установщика) |
 | Тихая установка → smoke установленного EXE (без Python в `PATH`) → удаление во временном каталоге | **PASS** (`Chimera.exe` удалён; `chimera.db`, `secret_key`, `data_encryption.key`, `client-config.json` сохранены байт в байт) |
-| Интерактивная проверка нативного окна WebView2 (ручные клики в GUI) | **NOT TESTED** |
+| Живой E2E нативного окна WebView2 (очищенный `PATH`, без Python) | **PASS** — заголовок `Chimera`, класс `WindowsForms10.Window.8.app.0.aec740_r24_ad1` (не консоль), дочерний `msedgewebview2.exe`, только `127.0.0.1` (`0` внешних слушателей); визуально проверены скриншоты экрана выбора режима и экрана «Создание администратора» |
+| Второй экземпляр при открытом GUI и штатное закрытие (`WM_CLOSE`) | **PASS** — второй запуск завершился с кодом `0`, первый остался активен (`Secondary instance skipped; activation requested`); после закрытия окна процесс `Chimera.exe` завершён и оба loopback-порта (`64376`, `61376`) закрыты |
+| Удаление → повторная установка → повторное открытие профиля | **PASS** — все 4 файла профиля (`chimera.db`, `secret_key`, `data_encryption.key`, `client-config.json`) сохранились байт в байт, переустановленный `Chimera.exe` открыл прежний профиль; в `desktop.log` нет трассировок, путей `C:\Users\` и секретов |
 | Цифровая подпись Authenticode (код не подписан на данном этапе) | **NOT TESTED** |
 | Локальный PostgreSQL 16 (утилиты отсутствуют на хосте; покрывается Ubuntu CI) | **NOT TESTED** |
 
