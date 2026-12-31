@@ -261,6 +261,82 @@ jobs:
           grep -qi '^content-security-policy:' headers.txt
           grep -qi '^x-frame-options: DENY' headers.txt
           grep -qi '^set-cookie: chimera_session=.*; Secure' headers.txt
+          health_code=$(curl -s -o health.json -w '%{http_code}' -D health-headers.txt http://localhost/healthz)
+          test "$health_code" = "200"
+          grep -q '"status":"ok"' health.json
+          ! grep -qi '^set-cookie:' health-headers.txt
+          admin_code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost/admin/)
+          test "$admin_code" = "302"
+          for svc in db app; do
+            cid=$(docker compose -f deploy/docker-compose.yml --env-file .env ps -q "$svc")
+            test -n "$cid"
+            test -z "$(docker inspect -f '{{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{$p}}{{end}}{{end}}' "$cid")"
+          done
+      - name: Проверить HTTPS-overlay (TLS с тестовым CA)
+        run: |
+          TLS_DIR="${RUNNER_TEMP}/chimera-tls"
+          mkdir -p "$TLS_DIR"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+            -subj "/CN=Chimera CI Test CA" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign" \
+            -keyout "$TLS_DIR/ca.key" -out "$TLS_DIR/ca.pem"
+          cat > "$TLS_DIR/ext.cnf" <<'EOF'
+          basicConstraints=CA:FALSE
+          keyUsage=digitalSignature,keyEncipherment
+          extendedKeyUsage=serverAuth
+          subjectAltName=DNS:chimera.test,IP:127.0.0.1
+          EOF
+          openssl req -newkey rsa:2048 -nodes \
+            -subj "/CN=chimera.test" \
+            -keyout "$TLS_DIR/privkey.pem" -out "$TLS_DIR/server.csr"
+          openssl x509 -req -days 2 \
+            -in "$TLS_DIR/server.csr" -CA "$TLS_DIR/ca.pem" -CAkey "$TLS_DIR/ca.key" \
+            -CAcreateserial -extfile "$TLS_DIR/ext.cnf" -out "$TLS_DIR/fullchain.pem"
+          chmod 600 "$TLS_DIR/privkey.pem"
+          cat >> .env <<EOF
+          CHIMERA_SERVER_NAME=chimera.test
+          CHIMERA_HTTPS_PORT_SUFFIX=:8443
+          HTTPS_BIND=127.0.0.1
+          HTTPS_PORT=8443
+          HTTP_BIND=127.0.0.1
+          HTTP_PORT=8080
+          TLS_CERT_PATH=${TLS_DIR}/fullchain.pem
+          TLS_KEY_PATH=${TLS_DIR}/privkey.pem
+          ENABLE_HSTS=true
+          EOF
+          compose="docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml --env-file .env"
+          $compose up -d --wait --wait-timeout 180
+          code=$(curl -s --cacert "$TLS_DIR/ca.pem" --resolve chimera.test:8443:127.0.0.1 \
+            -o https-login.html -w '%{http_code}' -D https-headers.txt https://chimera.test:8443/login)
+          test "$code" = "200"
+          grep -q 'Chimera' https-login.html
+          grep -qi '^content-security-policy:' https-headers.txt
+          grep -qi '^x-frame-options: DENY' https-headers.txt
+          grep -qi '^strict-transport-security:' https-headers.txt
+          grep -qi '^set-cookie: chimera_session=.*; Secure' https-headers.txt
+          hcode=$(curl -s --cacert "$TLS_DIR/ca.pem" --resolve chimera.test:8443:127.0.0.1 \
+            -o https-health.json -w '%{http_code}' -D https-health-headers.txt https://chimera.test:8443/healthz)
+          test "$hcode" = "200"
+          grep -q '"status":"ok"' https-health.json
+          ! grep -qi '^set-cookie:' https-health-headers.txt
+          acode=$(curl -s --cacert "$TLS_DIR/ca.pem" --resolve chimera.test:8443:127.0.0.1 \
+            -o /dev/null -w '%{http_code}' https://chimera.test:8443/admin/)
+          test "$acode" = "302"
+          rcode=$(curl -s -o /dev/null -w '%{http_code}' -D redir-headers.txt http://127.0.0.1:8080/login)
+          test "$rcode" = "301"
+          grep -qi '^location: https://chimera\.test:8443/login' redir-headers.txt
+          for svc in db app; do
+            cid=$($compose ps -q "$svc")
+            test -n "$cid"
+            test -z "$(docker inspect -f '{{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{$p}}{{end}}{{end}}' "$cid")"
+          done
+          $compose restart
+          $compose up -d --wait --wait-timeout 180
+          curl -sf --cacert "$TLS_DIR/ca.pem" --resolve chimera.test:8443:127.0.0.1 \
+            https://chimera.test:8443/healthz | grep -q '"status":"ok"'
+          curl -sf --cacert "$TLS_DIR/ca.pem" --resolve chimera.test:8443:127.0.0.1 \
+            https://chimera.test:8443/login | grep -q 'Chimera'
       - name: Отказ entrypoint при пустом URL PostgreSQL
         run: |
           if docker compose -f deploy/docker-compose.yml --env-file .env run --rm --no-deps \

@@ -16,9 +16,13 @@
 
 | Сервис | Образ | Назначение |
 |---|---|---|
-| `db` | `postgres:16` | база данных (том `pgdata`) |
-| `app` | сборка `deploy/Dockerfile` | gunicorn + Chimera, LibreOffice и шрифты (том `appdata`) |
-| `nginx` | `nginx:1.27-alpine` | HTTP-прокси на `HTTP_BIND`:`HTTP_PORT` (по умолчанию `127.0.0.1:80`) |
+| `db` | `postgres:16` | база данных (том `pgdata`, только внутренняя сеть `backend`, без `ports`) |
+| `app` | сборка `deploy/Dockerfile` | gunicorn + Chimera, LibreOffice и шрифты (том `appdata`, сети `backend` и `frontend`) |
+| `nginx` | `nginx:1.27-alpine` | прокси на `HTTP_BIND`:`HTTP_PORT` (по умолчанию `127.0.0.1:80`, только сеть `frontend`) |
+
+Для тестового серверного стенда с HTTPS в LAN (Linux VM на Hyper-V) используйте
+overlay `deploy/docker-compose.https.yml` и пошаговую инструкцию
+[docs/server-lan-https.md](server-lan-https.md).
 
 Образ приложения основан на `python:3.11-slim-bookworm` и включает
 `postgresql-client-16` (из репозитория PGDG, чтобы версия `pg_dump` совпадала
@@ -116,9 +120,11 @@ Gunicorn не ограничивает обработку заголовков �
 backend привязан к loopback. В Compose порт приложения доступен в сети
 контейнеров, поэтому туда допускаются только доверенные сервисы.
 
-Встроенный HTTP nginx из Compose предназначен для локальной проверки
-доступности. Он выставляет `X-Forwarded-Proto` из собственной схемы запроса.
-Для входа используйте HTTPS-прокси с прямой связью с backend или замените
-конфигурацию nginx на конфигурацию с HTTPS и корректными заголовками.
-Установка cookie с `Secure` требуется в Server независимо от того, что
-TLS завершается на прокси. Проверяйте фактический HTTPS с клиентской стороны.
+Встроенный HTTP nginx из базового Compose предназначен для локальной проверки
+доступности на loopback. Для тестового LAN-стенда с HTTPS используйте
+overlay `deploy/docker-compose.https.yml` (см.
+[docs/server-lan-https.md](server-lan-https.md)) либо внешний HTTPS-прокси с
+прямой связью с backend. Установка cookie с `Secure` требуется в Server
+независимо от того, что TLS завершается на прокси. Проверяйте фактический
+HTTPS с клиентской стороны; не объявляйте HTTPS работоспособным без проверки
+на реальном TLS-стенде.

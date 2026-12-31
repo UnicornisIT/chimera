@@ -1,0 +1,29 @@
+# HTTPS-overlay для тестового сервера Chimera в LAN (Linux VM на Hyper-V).
+# Порт 80 не дублируется: им управляет HTTP_BIND/HTTP_PORT в deploy/docker-compose.yml
+# (по умолчанию 127.0.0.1:80 — HTTP отключён для LAN; при HTTP_BIND=0.0.0.0 — 301 на HTTPS).
+# Запуск из корня репозитория:
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml --env-file .env up -d --build
+services:
+  app:
+    environment:
+      CHIMERA_MODE: server
+      SESSION_COOKIE_SECURE: "true"
+      ENABLE_HSTS: ${ENABLE_HSTS:-false}
+
+  nginx:
+    environment:
+      NGINX_ENVSUBST_FILTER: "^CHIMERA_"
+      CHIMERA_SERVER_NAME: ${CHIMERA_SERVER_NAME:?Задайте CHIMERA_SERVER_NAME в .env}
+      CHIMERA_HTTPS_PORT_SUFFIX: ${CHIMERA_HTTPS_PORT_SUFFIX:-}
+    ports:
+      - "${HTTPS_BIND:-0.0.0.0}:${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./nginx-https-docker.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${TLS_CERT_PATH:?Задайте TLS_CERT_PATH в .env}:/etc/nginx/certs/fullchain.pem:ro
+      - ${TLS_KEY_PATH:?Задайте TLS_KEY_PATH в .env}:/etc/nginx/certs/privkey.pem:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 5

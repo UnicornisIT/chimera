@@ -58,10 +58,10 @@ chimera/
     ui/                 HTML/CSS/JS экранов запуска, выбора режима и ошибок
 chimera/migrations/     Alembic (env.py, versions/)
 desktop/                упаковка PyInstaller, Inno Setup, sign_windows_binary.ps1, release_tools и smoke-тест
-deploy/                 Dockerfile, docker-compose, nginx, systemd, шрифты
+deploy/                 Dockerfile, docker-compose (base + https overlay), nginx, systemd, шрифты
 tests/                  pytest; фикстуры с Faker ru_RU
-scripts/                служебные проверки (check_forbidden_files.py)
-docs/                   документация (включая desktop-updates.md)
+scripts/                служебные проверки (check_forbidden_files.py, check_server_deploy.py)
+docs/                   документация (включая desktop-updates.md, server-lan-https.md)
   adr/                  архитектурные решения (ADR-0001-desktop-update-trust.md)
 ```
 

@@ -4,8 +4,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
+from flask import (
+    Blueprint,
+    Response,
+    abort,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
+from chimera.core.config import ConfigError
 from chimera.core.permissions import Role
 from chimera.services import auth as auth_service
 from chimera.services import dashboard as dashboard_service
@@ -15,6 +29,7 @@ from chimera.web.context import (
     SESSION_ORG,
     ctx,
     current_terms,
+    database,
     db,
     form_int,
     login_required,
@@ -23,6 +38,16 @@ from chimera.web.context import (
 )
 
 bp = Blueprint("main", __name__)
+
+
+@bp.get("/healthz")
+def healthz() -> tuple[Response, int]:
+    try:
+        with database().engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except (SQLAlchemyError, ConfigError, OSError):
+        return jsonify({"status": "unavailable"}), 503
+    return jsonify({"status": "ok"}), 200
 
 
 @bp.get("/")
