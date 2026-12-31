@@ -37,6 +37,10 @@ for package_name in ("webview", "clr_loader", "pythonnet", "psycopg_binary"):
 
 datas += collect_data_files("tzdata")
 
+trusted_policy = project_root / "build" / "trusted_update.json"
+if trusted_policy.is_file():
+    datas.append((str(trusted_policy), "."))
+
 a = Analysis(
     [str(project_root / "desktop" / "chimera_desktop.py")],
     pathex=[str(project_root)],

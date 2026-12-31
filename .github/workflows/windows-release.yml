@@ -1,0 +1,452 @@
+name: Windows desktop release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag to build (reuse only a draft when publishing)
+        required: true
+        type: string
+      dry_run:
+        description: Build, verify and upload workflow artifacts without publishing a GitHub Release
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: windows-release-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    name: Сборка, проверка и выпуск Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-desktop.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Show and verify build metadata
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $commit = (git rev-parse HEAD).Trim()
+          $tagCommit = (git rev-list -n 1 $env:RELEASE_TAG).Trim()
+          $head = (python -c "from desktop.release_tools import migration_head; print(migration_head())").Trim()
+          Write-Host "Release tag: $env:RELEASE_TAG"
+          Write-Host "VERSION: $version"
+          Write-Host "Git commit: $commit"
+          Write-Host "Tag commit: $tagCommit"
+          Write-Host "Alembic migration head: $head"
+          if ($commit -cne $tagCommit) { throw 'Checked-out commit does not match the release tag' }
+          if ('${{ github.event_name }}' -eq 'push' -and $commit -cne '${{ github.sha }}') {
+            throw 'Tag push commit does not match github.sha'
+          }
+      - name: Validate release tag against VERSION and channel
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: python desktop/release_tools.py --check-tag $env:RELEASE_TAG --allow-prerelease
+      - name: Install locked desktop and CI dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv-desktop
+          .venv-desktop/Scripts/python.exe -m pip install -r requirements-desktop.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependency installation failed' }
+          .venv-desktop/Scripts/python.exe -m pip install --no-deps --no-build-isolation -e .
+          if ($LASTEXITCODE -ne 0) {
+            .venv-desktop/Scripts/python.exe -m pip install --no-deps -e .
+            if ($LASTEXITCODE -ne 0) { throw 'Editable install of Chimera failed' }
+          }
+          .venv-desktop/Scripts/python.exe -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependency conflicts' }
+
+          python -m venv .venv-ci
+          .venv-ci/Scripts/python.exe -m pip install -e ".[dev]"
+          if ($LASTEXITCODE -ne 0) { throw 'Dev dependency installation failed' }
+      - name: Static checks and JS syntax
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          .venv-ci/Scripts/ruff.exe check .
+          if ($LASTEXITCODE -ne 0) { throw 'ruff check failed' }
+          .venv-ci/Scripts/ruff.exe format --check .
+          if ($LASTEXITCODE -ne 0) { throw 'ruff format check failed' }
+          .venv-ci/Scripts/mypy.exe
+          if ($LASTEXITCODE -ne 0) { throw 'mypy failed' }
+          .venv-ci/Scripts/python.exe sync_app_metadata.py --check
+          if ($LASTEXITCODE -ne 0) { throw 'Metadata sync check failed' }
+          $tracked = git ls-files
+          .venv-ci/Scripts/python.exe scripts/check_forbidden_files.py @tracked
+          if ($LASTEXITCODE -ne 0) { throw 'Forbidden files check failed' }
+          foreach ($file in (Get-ChildItem chimera/static/js -Filter *.js)) {
+            node --check $file.FullName
+            if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $file" }
+          }
+          foreach ($file in (Get-ChildItem chimera/desktop/ui -Filter *.js)) {
+            node --check $file.FullName
+            if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax check failed: $file" }
+          }
+      - name: Unit tests
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          CHIMERA_SKIP_RELEASE_WORKFLOW_TESTS: "1"
+        run: |
+          .venv-ci/Scripts/pytest.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed' }
+      - name: Release workflow dry-run simulations
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          .venv-ci/Scripts/pytest.exe tests/test_desktop_release_pipeline.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Release workflow simulations failed' }
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+            (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+      - name: Import optional signing material
+        id: signing
+        shell: pwsh
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          ED25519_PRIVATE_KEY_B64: ${{ secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY_B64 }}
+          ED25519_KEY_ID: ${{ secrets.UPDATE_MANIFEST_ED25519_KEY_ID }}
+        run: |
+          $hasSigned = $false
+          if ($env:CERTIFICATE_BASE64 -or $env:CERTIFICATE_PASSWORD) {
+            if (-not $env:CERTIFICATE_BASE64 -or -not $env:CERTIFICATE_PASSWORD) {
+              throw 'Both WINDOWS_CERTIFICATE_BASE64 and WINDOWS_CERTIFICATE_PASSWORD are required'
+            }
+            $certificatePath = Join-Path $env:RUNNER_TEMP 'chimera-code-signing.pfx'
+            "pfx_path=$certificatePath" >> $env:GITHUB_OUTPUT
+            [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:CERTIFICATE_BASE64))
+            $password = ConvertTo-SecureString $env:CERTIFICATE_PASSWORD -AsPlainText -Force
+            $certificates = @(Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password)
+            $certificate = $certificates | Where-Object HasPrivateKey | Select-Object -First 1
+            if (-not $certificate) { throw 'Signing private key missing from PFX' }
+            "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
+            $hasSigned = $true
+          }
+          if ($env:ED25519_PRIVATE_KEY_B64 -or $env:ED25519_KEY_ID) {
+            if (-not $env:ED25519_PRIVATE_KEY_B64 -or -not $env:ED25519_KEY_ID) {
+              throw 'Both UPDATE_MANIFEST_ED25519_PRIVATE_KEY_B64 and UPDATE_MANIFEST_ED25519_KEY_ID are required'
+            }
+            $keyPath = Join-Path $env:RUNNER_TEMP 'chimera-update-ed25519.key'
+            "ed25519_key_path=$keyPath" >> $env:GITHUB_OUTPUT
+            "ed25519_key_id=$env:ED25519_KEY_ID" >> $env:GITHUB_OUTPUT
+            [IO.File]::WriteAllBytes($keyPath, [Convert]::FromBase64String($env:ED25519_PRIVATE_KEY_B64))
+            $hasSigned = $true
+          }
+          "has_signing=$($hasSigned.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          if (-not $hasSigned) {
+            Write-Host 'No signing secrets configured; building fail-closed unconfigured trust policy.'
+          }
+      - name: Build Windows executable
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          CERTIFICATE_THUMBPRINT: ${{ steps.signing.outputs.thumbprint }}
+          ED25519_KEY_PATH: ${{ steps.signing.outputs.ed25519_key_path }}
+          ED25519_KEY_ID: ${{ steps.signing.outputs.ed25519_key_id }}
+        run: |
+          $args = @('-SkipDependencies', '-SkipInstaller', '-SkipSigning')
+          if ($env:CERTIFICATE_THUMBPRINT) { $args += @('-CertificateThumbprint', $env:CERTIFICATE_THUMBPRINT) }
+          if ($env:ED25519_KEY_PATH -and $env:ED25519_KEY_ID) {
+            $args += @('-Ed25519KeyId', $env:ED25519_KEY_ID, '-Ed25519PrivateKeyPath', $env:ED25519_KEY_PATH)
+          }
+          ./build_windows_desktop.ps1 @args
+          if ($LASTEXITCODE -ne 0) { throw 'Building Chimera.exe failed' }
+      - name: Sign Windows executable
+        if: steps.signing.outputs.thumbprint != ''
+        shell: pwsh
+        env:
+          CERTIFICATE_THUMBPRINT: ${{ steps.signing.outputs.thumbprint }}
+        run: ./desktop/sign_windows_binary.ps1 -Path dist/Chimera.exe -CertificateThumbprint $env:CERTIFICATE_THUMBPRINT
+      - name: Validate packaged executable metadata and smoke test
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $commit = (git rev-parse HEAD).Trim()
+          $expectedHead = (.venv-desktop/Scripts/python.exe -c "from desktop.release_tools import migration_head; print(migration_head())").Trim()
+          $infoFile = Join-Path $env:RUNNER_TEMP 'chimera-build-info.json'
+          $proc = Start-Process -FilePath 'dist/Chimera.exe' -ArgumentList @('--build-info-file', $infoFile) -Wait -PassThru -WindowStyle Hidden
+          if ($proc.ExitCode -ne 0) { throw "Packaged metadata probe failed: $($proc.ExitCode)" }
+          $metadata = Get-Content -LiteralPath $infoFile -Raw | ConvertFrom-Json
+          if ($metadata.version -cne $version -or $metadata.migration_head -cne $expectedHead -or $metadata.commit -cne $commit -or $metadata.frozen -ne $true) {
+            throw 'Packaged VERSION, migration_head, commit or frozen flag mismatch'
+          }
+          .venv-desktop/Scripts/python.exe desktop/package_smoke_test.py --executable dist/Chimera.exe --expected-version $version --expected-commit $commit
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged EXE smoke test failed' }
+      - name: Build installer
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          CERTIFICATE_THUMBPRINT: ${{ steps.signing.outputs.thumbprint }}
+        run: |
+          $args = @('-SkipDependencies', '-SkipExecutableBuild', '-SkipSigning', '-SkipReleaseMetadata')
+          if ($env:CERTIFICATE_THUMBPRINT) { $args += @('-CertificateThumbprint', $env:CERTIFICATE_THUMBPRINT) }
+          ./build_windows_desktop.ps1 @args
+          if ($LASTEXITCODE -ne 0) { throw 'Building Chimera installer failed' }
+      - name: Sign installer
+        if: steps.signing.outputs.thumbprint != ''
+        shell: pwsh
+        env:
+          CERTIFICATE_THUMBPRINT: ${{ steps.signing.outputs.thumbprint }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          ./desktop/sign_windows_binary.ps1 -Path "dist/installer/Chimera-Setup-$version.exe" -CertificateThumbprint $env:CERTIFICATE_THUMBPRINT
+      - name: Silent install, smoke test, and uninstall preserving profile data
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content VERSION -Raw).Trim()
+          $installer = "dist/installer/Chimera-Setup-$version.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP 'chimera-release-install'
+          $smokeRoot = Join-Path $env:RUNNER_TEMP 'chimera-release-profile'
+          $resultFile = Join-Path $env:RUNNER_TEMP 'chimera-release-smoke.json'
+
+          $proc = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',"/DIR=$installDir" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Silent install failed: $($proc.ExitCode)" }
+          $installedExe = Join-Path $installDir 'Chimera.exe'
+          if (-not (Test-Path -LiteralPath $installedExe)) { throw 'Installed Chimera.exe missing' }
+
+          $smokeProc = Start-Process -FilePath $installedExe -ArgumentList '--smoke-test-dir',$smokeRoot,'--smoke-result-file',$resultFile -Wait -PassThru -NoNewWindow
+          if ($smokeProc.ExitCode -ne 0) { throw "Installed EXE smoke failed: $($smokeProc.ExitCode)" }
+
+          $tracked = @(
+            (Join-Path $smokeRoot 'data\chimera.db'),
+            (Join-Path $smokeRoot 'data\secret_key'),
+            (Join-Path $smokeRoot 'data\data_encryption.key'),
+            (Join-Path $smokeRoot 'config\client-config.json')
+          )
+          $before = @{}
+          foreach ($f in $tracked) {
+            if (-not (Test-Path -LiteralPath $f)) { throw "Expected profile file missing: $f" }
+            $before[$f] = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash
+          }
+
+          $uninstaller = Join-Path $installDir 'unins000.exe'
+          $uproc = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($uproc.ExitCode -ne 0) { throw "Silent uninstall failed: $($uproc.ExitCode)" }
+          if (Test-Path -LiteralPath $installedExe) { throw 'Installed Chimera.exe was not removed' }
+          foreach ($f in $tracked) {
+            if (-not (Test-Path -LiteralPath $f)) { throw "Profile file deleted on uninstall: $f" }
+            if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $before[$f]) { throw "Profile file modified on uninstall: $f" }
+          }
+          Write-Host 'INSTALL / SMOKE / UNINSTALL PRESERVE DATA: PASS'
+      - name: Generate and verify release metadata and signatures
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          ED25519_KEY_PATH: ${{ steps.signing.outputs.ed25519_key_path }}
+          ED25519_KEY_ID: ${{ steps.signing.outputs.ed25519_key_id }}
+          HAS_SIGNING: ${{ steps.signing.outputs.has_signing }}
+        run: |
+          $notesFile = "docs/releases/$env:RELEASE_TAG.md"
+          $metaArgs = @('desktop/release_tools.py', '--checksums', '--installer-only', '--manifest', '--channel', 'auto')
+          if (Test-Path -LiteralPath $notesFile -PathType Leaf) {
+            $metaArgs += @('--release-notes-file', $notesFile)
+          }
+          if ($env:ED25519_KEY_PATH -and $env:ED25519_KEY_ID) {
+            $metaArgs += @('--sign-manifest', '--ed25519-private-key-file', $env:ED25519_KEY_PATH, '--ed25519-key-id', $env:ED25519_KEY_ID)
+          }
+          .venv-desktop/Scripts/python.exe @metaArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Release metadata generation failed' }
+          $verifyArgs = @('desktop/release_tools.py', '--verify-release', '--channel', 'auto')
+          if (Test-Path -LiteralPath $notesFile -PathType Leaf) {
+            $verifyArgs += @('--release-notes-file', $notesFile)
+          }
+          if ($env:HAS_SIGNING -eq 'true') {
+            $verifyArgs += '--require-signed'
+          }
+          .venv-desktop/Scripts/python.exe @verifyArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Release artifact/signature verification failed' }
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/installer/Chimera-Setup-*.exe
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/installer/*
+          if-no-files-found: error
+      - name: Stage and verify release, then publish to its channel
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          GH_REPO: UnicornisIT/chimera
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          Set-StrictMode -Version Latest
+          $tag = $env:RELEASE_TAG
+          $version = (Get-Content VERSION -Raw).Trim()
+          if ($env:GH_REPO -cne 'UnicornisIT/chimera' -or $tag -cne "v$version") { throw 'Repository or VERSION/tag mismatch' }
+          if ($version.Contains('+')) { throw 'Release VERSION must not contain +build metadata' }
+          $installerName = "Chimera-Setup-$version.exe"
+          $expectedChannel = if ($version.Contains('-')) { 'preview' } else { 'stable' }
+          $required = @($installerName, 'desktop-update.json', 'SHA256SUMS.txt')
+          if (Test-Path -LiteralPath 'dist/installer/desktop-update.json.sig' -PathType Leaf) {
+            $required += 'desktop-update.json.sig'
+          }
+          Write-Host "Release tag: $tag; Channel: $expectedChannel; Required assets: $($required -join ', ')"
+          foreach ($name in $required) {
+            if (-not (Test-Path -LiteralPath "dist/installer/$name" -PathType Leaf)) { throw "Missing local asset: $name" }
+          }
+          $metadata = Get-Content -LiteralPath 'dist/installer/desktop-update.json' -Raw | ConvertFrom-Json
+          $localSize = (Get-Item -LiteralPath "dist/installer/$installerName").Length
+          $localHash = (Get-FileHash -LiteralPath "dist/installer/$installerName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedUrl = "https://github.com/$($env:GH_REPO)/releases/download/$tag/$installerName"
+          if ($metadata.schema_version -ne 1 -or $metadata.product -cne 'Chimera' -or $metadata.repository -cne $env:GH_REPO -or $metadata.channel -cne $expectedChannel -or $metadata.version -cne $version -or $metadata.tag -cne $tag) { throw 'Local desktop-update.json does not describe this release' }
+          if ($metadata.installer.name -cne $installerName -or $metadata.installer.url -cne $expectedUrl -or $localSize -le 0 -or $localSize -gt 256MB -or $metadata.installer.size -ne $localSize -or $metadata.installer.sha256 -cne $localHash) { throw 'Local installer size, URL or SHA256 does not match metadata/updater limits' }
+          if ((Get-Content -LiteralPath 'dist/installer/SHA256SUMS.txt' -Raw).TrimEnd("`r", "`n") -cne "$localHash  $installerName") { throw 'Local SHA256SUMS.txt does not match installer' }
+          Write-Host "Installer size: $localSize; Expected SHA256: $localHash"
+          $verificationDirectory = Join-Path $env:RUNNER_TEMP ('chimera-release-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $verificationDirectory | Out-Null
+          $lookupError = Join-Path $verificationDirectory 'lookup-error.txt'
+          function Assert-Draft($release, $expectedId = 0) {
+            if ($release.tagName -cne $tag -or $release.isDraft -ne $true -or $release.databaseId -le 0) { throw 'Expected the current tag to remain a draft with a valid release ID; refusing to modify a published or different release' }
+            if ($expectedId -and $release.databaseId -ne $expectedId) { throw 'Release ID changed during verification' }
+          }
+          function Read-Draft($expectedId = 0) {
+            $raw = gh release view $tag --repo $env:GH_REPO --json databaseId,assets,isDraft,tagName
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read release draft' }
+            $release = $raw | ConvertFrom-Json
+            Assert-Draft $release $expectedId
+            return $release
+          }
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          try {
+            $existing = gh release view $tag --repo $env:GH_REPO --json databaseId,assets,isDraft,tagName 2>$lookupError
+            $lookupExit = $LASTEXITCODE
+          } finally {
+            $ErrorActionPreference = $prevEap
+          }
+          if ($lookupExit -eq 0) {
+            $release = $existing | ConvertFrom-Json
+            Assert-Draft $release
+            Write-Host 'Release draft found: yes (reusing)'
+          } else {
+            $lookupText = (Get-Content -LiteralPath $lookupError -Raw)
+            $nonEmptyLines = @($lookupText -split "`r?`n" | Where-Object { $_.Trim() -ne '' })
+            $isPs51NotFound = (
+              $nonEmptyLines.Count -ge 2 -and
+              $nonEmptyLines[0].Trim() -cmatch '^gh(?:\.exe|\.cmd)?\s*:\s+release not found$' -and
+              @($nonEmptyLines | Where-Object { $_ -match 'NativeCommandErrorMessage' }).Count -eq 0
+            )
+            if ($lookupText.Trim() -cne 'release not found' -and -not $isPs51NotFound) { throw 'Release lookup failed (authentication, permissions, network or API error); draft creation stopped' }
+            Write-Host 'Release draft found: no'
+            $notesFile = "docs/releases/$tag.md"
+            if (Test-Path -LiteralPath $notesFile -PathType Leaf) {
+              gh release create $tag --repo $env:GH_REPO --draft --verify-tag --title "Release $tag" --notes-file $notesFile
+            } else {
+              gh release create $tag --repo $env:GH_REPO --draft --verify-tag --generate-notes --title $tag
+            }
+            if ($LASTEXITCODE -ne 0) { throw 'Could not create release draft' }
+            $release = Read-Draft
+          }
+          $releaseId = $release.databaseId
+          Write-Host "Release ID: $releaseId"
+          $release = Read-Draft $releaseId
+          $uploadPaths = @($required | ForEach-Object { "dist/installer/$_" })
+          gh release upload $tag --repo $env:GH_REPO @uploadPaths --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
+          $release = Read-Draft $releaseId
+          Write-Host "Uploaded assets: $(@($release.assets | ForEach-Object { $_.name }) -join ', ')"
+          if (@($release.assets | Where-Object { $_.name -like '*.exe' }).Count -ne 1) { throw 'Draft must contain exactly one installer EXE' }
+          foreach ($name in $required) {
+            $asset = @($release.assets | Where-Object { $_.name -ceq $name })
+            if ($asset.Count -ne 1) { throw "Expected exactly one uploaded asset: $name" }
+            if ($asset[0].size -ne (Get-Item -LiteralPath "dist/installer/$name").Length) { throw "Uploaded asset size mismatch: $name" }
+          }
+          $assetSnapshot = $release.assets | Sort-Object name | Select-Object id,name,size,digest | ConvertTo-Json -Depth 10 -Compress
+          $downloadArgs = @('release', 'download', $tag, '--repo', $env:GH_REPO, '--dir', $verificationDirectory)
+          foreach ($name in $required) {
+            $downloadArgs += @('--pattern', $name)
+          }
+          gh @downloadArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Downloading uploaded release assets failed' }
+          foreach ($name in $required) {
+            $downloadedPath = Join-Path $verificationDirectory $name
+            if (-not (Test-Path -LiteralPath $downloadedPath -PathType Leaf)) { throw "Downloaded asset missing: $name" }
+            $downloadedHash = (Get-FileHash -LiteralPath $downloadedPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $expectedHash = (Get-FileHash -LiteralPath "dist/installer/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($name -ceq $installerName) { Write-Host "Downloaded SHA256: $downloadedHash" }
+            if ((Get-Item -LiteralPath $downloadedPath).Length -ne (Get-Item -LiteralPath "dist/installer/$name").Length -or $downloadedHash -cne $expectedHash) { throw "Downloaded asset size or SHA256 mismatch: $name" }
+          }
+          $raw = gh api "repos/$($env:GH_REPO)/releases/$releaseId"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not verify updater API metadata by release ID' }
+          $apiRelease = $raw | ConvertFrom-Json
+          if ($apiRelease.id -ne $releaseId -or $apiRelease.tag_name -cne $tag -or $apiRelease.draft -ne $true) { throw 'Release changed before publication' }
+          $apiInstaller = @($apiRelease.assets | Where-Object { $_.name -ceq $installerName })
+          if ($apiInstaller.Count -ne 1) { throw 'GitHub API must contain exactly one matching installer' }
+          if ($apiInstaller[0].size -ne $localSize) { throw "GitHub API installer size mismatch: expected $localSize, got $($apiInstaller[0].size)" }
+          $digestProp = $apiInstaller[0].PSObject.Properties['digest']
+          if ($null -eq $digestProp -or $digestProp.Value -cne "sha256:$localHash") { throw "GitHub API installer digest mismatch" }
+          $draftUrlPattern = '^https://github\.com/' + [regex]::Escape($env:GH_REPO) + '/releases/download/(?:' + [regex]::Escape($tag) + '|untagged-[0-9a-f]+)/' + [regex]::Escape($installerName) + '$'
+          if ($apiInstaller[0].browser_download_url -cnotmatch $draftUrlPattern) { throw 'GitHub API draft installer URL has an unexpected host, repository, tag or filename' }
+          Write-Host 'GitHub API installer size, digest and draft URL: PASS'
+          $release = Read-Draft $releaseId
+          if (($release.assets | Sort-Object name | Select-Object id,name,size,digest | ConvertTo-Json -Depth 10 -Compress) -cne $assetSnapshot) { throw 'Release assets changed during download verification; rerun required' }
+          Write-Host 'Draft verification: PASS'
+          if ($version.Contains('-')) {
+            gh release edit $tag --repo $env:GH_REPO --draft=false --prerelease --latest=false
+          } else {
+            gh release edit $tag --repo $env:GH_REPO --draft=false --prerelease=false --latest
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Publishing release failed' }
+          Write-Host 'Release publish: PASS'
+      - name: Remove signing material
+        if: always()
+        shell: pwsh
+        env:
+          CERTIFICATE_PATH: ${{ steps.signing.outputs.pfx_path }}
+          CERTIFICATE_THUMBPRINT: ${{ steps.signing.outputs.thumbprint }}
+          ED25519_KEY_PATH: ${{ steps.signing.outputs.ed25519_key_path }}
+        run: |
+          if ($env:CERTIFICATE_PATH -and (Test-Path -LiteralPath $env:CERTIFICATE_PATH)) { Remove-Item -LiteralPath $env:CERTIFICATE_PATH -Force }
+          if ($env:CERTIFICATE_THUMBPRINT -match '^[0-9A-Fa-f]{40}$') {
+            $certificateItem = "Cert:\CurrentUser\My\$env:CERTIFICATE_THUMBPRINT"
+            if (Test-Path -LiteralPath $certificateItem) { Remove-Item -LiteralPath $certificateItem -Force }
+          }
+          if ($env:ED25519_KEY_PATH -and (Test-Path -LiteralPath $env:ED25519_KEY_PATH)) { Remove-Item -LiteralPath $env:ED25519_KEY_PATH -Force }
