@@ -44,11 +44,23 @@ chimera/
     css/                tokens.css, legacy.css, modern.css (из Manticore), chimera.css
     js/                 theme.js, chimera-ui.js, user-menu.js
     images/             логотип
+  desktop/              Windows-клиент (выбор режима, WebView2, модель доверия обновлений)
+    config.py           client-config.json и проверка HTTPS-адреса сервера
+    diagnostics.py      ротируемый журнал desktop.log без ПДн и трассировок
+    launcher.py         оркестрация запуска двух режимов и ошибок
+    local_server.py     локальный loopback-сервер SQLite
+    runtime.py          проверка ресурсов сборки, WebView2 и единственный экземпляр
+    update_trust.py     валидатор SemVer, манифеста, подписи издателя и анти-отката
+    window.py           оболочка pywebview и smoke-флаги CLI
+    chooser_web.py      локальный сервер экранов запуска и выбора режима
+    ui/                 HTML/CSS/JS экранов запуска, выбора режима и ошибок
 chimera/migrations/     Alembic (env.py, versions/)
+desktop/                упаковка PyInstaller, Inno Setup, release_tools и smoke-тест
 deploy/                 Dockerfile, docker-compose, nginx, systemd, шрифты
 tests/                  pytest; фикстуры с Faker ru_RU
 scripts/                служебные проверки (check_forbidden_files.py)
 docs/                   документация
+  adr/                  архитектурные решения (ADR-0001-desktop-update-trust.md)
 ```
 
 ## Слои

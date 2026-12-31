@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,15 +18,32 @@ if str(ROOT) not in sys.path:
 from alembic.script import ScriptDirectory  # noqa: E402
 
 from chimera.core.migrations import alembic_config  # noqa: E402
-
-SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+from chimera.desktop.update_trust import (  # noqa: E402
+    MANIFEST_FILENAME,
+    MANIFEST_SCHEMA_VERSION,
+    TRUSTED_GITHUB_HOST,
+    TRUSTED_GITHUB_REPOSITORY,
+    TRUSTED_PRODUCT,
+    InstallerArtifact,
+    ReleaseManifest,
+    SemVer,
+    UpdateChannel,
+    expected_installer_name,
+    expected_release_tag,
+    parse_release_manifest,
+    parse_semver,
+    serialize_release_manifest,
+    validate_tag_for_version,
+)
 
 
 def read_version(root: Path = ROOT) -> str:
     raw = (root / "VERSION").read_text(encoding="utf-8-sig").strip()
-    if not SEMVER_RE.fullmatch(raw):
-        raise ValueError(f"VERSION must contain plain SemVer without 'v' prefix; got {raw!r}.")
-    return raw
+    return parse_semver(raw, allow_v_prefix=False).canonical
+
+
+def validate_release_tag(version: str, tag: str, *, channel: UpdateChannel) -> SemVer:
+    return validate_tag_for_version(version, tag, channel=channel)
 
 
 def migration_head() -> str:
@@ -146,14 +164,71 @@ def generate_checksums(version: str, *, root: Path = ROOT) -> Path:
     return output
 
 
+def generate_release_manifest(
+    version: str,
+    *,
+    channel: UpdateChannel,
+    installer_path: Path | None = None,
+    published_at: datetime | None = None,
+    head: str | None = None,
+    output_path: Path | None = None,
+    root: Path = ROOT,
+) -> ReleaseManifest:
+    ver = parse_semver(version, allow_v_prefix=False, allow_build_metadata=False)
+    tag = expected_release_tag(ver)
+    validate_tag_for_version(ver, tag, channel=channel)
+    installer_name = expected_installer_name(ver)
+    artifact = installer_path or (root / "dist" / "installer" / installer_name)
+    if not artifact.is_file():
+        raise FileNotFoundError(artifact)
+    if artifact.name != installer_name:
+        raise ValueError(f"Expected installer named {installer_name!r}, got {artifact.name!r}.")
+
+    timestamp = (published_at or datetime.now(UTC)).astimezone(UTC)
+    url = f"https://{TRUSTED_GITHUB_HOST}/{TRUSTED_GITHUB_REPOSITORY}/releases/download/{tag}/{installer_name}"
+    manifest = ReleaseManifest(
+        schema_version=MANIFEST_SCHEMA_VERSION,
+        product=TRUSTED_PRODUCT,
+        repository=TRUSTED_GITHUB_REPOSITORY,
+        channel=channel,
+        version=ver,
+        tag=tag,
+        published_at=timestamp,
+        installer=InstallerArtifact(
+            name=installer_name,
+            url=url,
+            size=artifact.stat().st_size,
+            sha256=_file_sha256(artifact),
+        ),
+        migration_head=head if head is not None else migration_head(),
+    )
+    serialized = serialize_release_manifest(manifest)
+    parsed = parse_release_manifest(serialized)
+    target = output_path or (root / "dist" / "installer" / MANIFEST_FILENAME)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(serialized)
+    return parsed
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version-resource", action="store_true")
     parser.add_argument("--build-metadata", action="store_true")
     parser.add_argument("--checksums", action="store_true")
+    parser.add_argument("--check-tag", default=None)
+    parser.add_argument(
+        "--channel",
+        choices=[item.value for item in UpdateChannel],
+        default=UpdateChannel.STABLE.value,
+    )
+    parser.add_argument("--manifest", action="store_true")
     args = parser.parse_args(argv)
 
     version = read_version()
+    channel = UpdateChannel(args.channel)
+    if args.check_tag is not None:
+        validate_release_tag(version, args.check_tag, channel=channel)
+        print(f"Tag matches VERSION and channel ({channel.value}): {args.check_tag}")
     if args.version_resource:
         path = generate_version_resource(version)
         print(f"Generated version resource: {path}")
@@ -163,6 +238,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.checksums:
         path = generate_checksums(version)
         print(f"Generated checksums: {path}")
+    if args.manifest:
+        manifest = generate_release_manifest(version, channel=channel)
+        manifest_path = ROOT / "dist" / "installer" / MANIFEST_FILENAME
+        print(f"Generated manifest: {manifest_path} ({manifest.tag})")
     return 0
 
 
