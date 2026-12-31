@@ -12,7 +12,8 @@ from chimera.core.security import security_headers
 from chimera.desktop.launcher import DesktopController
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
-IMAGES_DIR = Path(__file__).resolve().parents[1] / "static" / "images"
+STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+IMAGES_DIR = STATIC_DIR / "images"
 
 
 def create_chooser_app(controller: DesktopController, *, authority: str | None = None) -> Flask:
@@ -55,6 +56,11 @@ def create_chooser_app(controller: DesktopController, *, authority: str | None =
     def setup_js() -> Any:
         _check_loopback()
         return send_from_directory(UI_DIR, "setup.js")
+
+    @app.get("/favicon.ico")
+    def favicon() -> Any:
+        _check_loopback()
+        return send_from_directory(STATIC_DIR, "favicon.ico")
 
     @app.get("/assets/chimera-head.png")
     def brand_icon() -> Any:

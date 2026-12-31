@@ -454,6 +454,13 @@ def test_chooser_web_prototype_and_csp(tmp_path: Path) -> None:
     assert "script-src 'self'" in resp.headers["Content-Security-Policy"]
     assert "Локальная база SQLite" in resp.get_data(as_text=True)
 
+    favicon = client.get("/favicon.ico", base_url=origin)
+    assert favicon.status_code == 200 and len(favicon.data) > 0
+    assert client.get("/favicon.ico", base_url="http://evil.test").status_code == 403
+    brand_icon = client.get("/assets/chimera-head.png", base_url=origin)
+    assert brand_icon.status_code == 200 and len(brand_icon.data) > 0
+    assert client.get("/assets/chimera-head.png", base_url="http://evil.test").status_code == 403
+
     assert client.get("/api/state", base_url="http://evil.test").status_code == 403
     state = client.get("/api/state", base_url=origin).get_json()
     assert state["mode"] == "local" and state["remember"] is True
