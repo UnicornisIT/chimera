@@ -81,6 +81,7 @@
 | `.venv\Scripts\python.exe scripts/check_forbidden_files.py` (все отслеживаемые и новые файлы) | **PASS** (выполнено перед коммитом) |
 | `pytest tests/test_desktop_update_trust.py` | **PASS** (64 в песочнице + 1 junction-тест вне песочницы = 65 passed) |
 | Полный `pytest` на SQLite (Windows) | **PASS** (432 в песочнице + 11 NTFS/junction/ACL вне песочницы = 443 passed, 2 PG-теста пропущены) |
+| Интерактивная приёмка безопасности и CLI (`desktop/release_tools.py --check-tag`, `DesktopController.submit_choice`, подмена `client-config.json`, `TrustMode.UNCONFIGURED` fail-closed, синтетические Ed25519 + Authenticode, AST-проверка импортов, аудит атрибуции) | **PASS** (0 совпадений атрибуции; `v0.1.0`/`stable` exit `0`, `v0.1.1`/`stable` и `v0.1.0`/`preview` exit `1`; `ALL_MANUAL_PROBES_PASS`) |
 
 ## Запланированные / не выполнявшиеся проверки
 
@@ -93,22 +94,24 @@
 
 ## Ручная приёмка (Этап 11)
 
-- [ ] Проверить `docs/adr/ADR-0001-desktop-update-trust.md`: закреплён
+- [x] Проверить `docs/adr/ADR-0001-desktop-update-trust.md`: закреплён
   `UnicornisIT/chimera`, описаны каналы `stable`/`preview`, SemVer, схема
   манифеста, защита от отката и запрет обхода TLS.
-- [ ] Убедиться, что источник обновления невозможно подменить из UI,
+- [x] Убедиться, что источник обновления невозможно подменить из UI,
   `client-config.json` или `ModeChooserApi` (проверено тестами
-  `test_client_config_rejects_update_source_overrides` и
-  `test_ui_api_and_routes_expose_no_update_override_or_installer_exec`).
-- [ ] Убедиться, что неподписанный/повреждённый пакет не объявляется
+  `test_client_config_rejects_update_source_overrides`,
+  `test_ui_api_and_routes_expose_no_update_override_or_installer_exec` и
+  интерактивным прогоном `submit_choice` / `load_client_config`).
+- [x] Убедиться, что неподписанный/повреждённый пакет не объявляется
   доверенным (проверено тестами `test_sha256_alone_is_never_trusted`,
   `test_detached_ed25519_verification_and_rotation`,
-  `test_authenticode_evidence_and_untrusted_root_policy`).
-- [ ] Проверить тесты release metadata и SemVer
-  (`tests/test_desktop_update_trust.py`).
-- [ ] Подтвердить, что ни один установщик на этом этапе не запускается и
-  `chimera/desktop/update_trust.py` не импортирует `subprocess` или
-  `urllib.request`.
+  `test_authenticode_evidence_and_untrusted_root_policy` и интерактивным
+  прогоном с 1-байтной подменой установщика).
+- [x] Проверить тесты release metadata и SemVer
+  (`tests/test_desktop_update_trust.py` и CLI `desktop/release_tools.py --check-tag`).
+- [x] Подтвердить, что ни один установщик на этом этапе не запускается и
+  `chimera/desktop/update_trust.py` не импортирует `subprocess`,
+  `urllib.request`, `http.client`, `socket`, `ctypes` или `os`.
 
 ## Риски и план отката
 
