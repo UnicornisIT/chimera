@@ -199,17 +199,23 @@ jobs:
       - name: Build Windows executable
         shell: pwsh
         env:
-          PYTHONUTF8: "1"
           CERTIFICATE_THUMBPRINT: ${{ steps.signing.outputs.thumbprint }}
           ED25519_KEY_PATH: ${{ steps.signing.outputs.ed25519_key_path }}
           ED25519_KEY_ID: ${{ steps.signing.outputs.ed25519_key_id }}
         run: |
-          $args = @('-SkipDependencies', '-SkipInstaller', '-SkipSigning')
-          if ($env:CERTIFICATE_THUMBPRINT) { $args += @('-CertificateThumbprint', $env:CERTIFICATE_THUMBPRINT) }
-          if ($env:ED25519_KEY_PATH -and $env:ED25519_KEY_ID) {
-            $args += @('-Ed25519KeyId', $env:ED25519_KEY_ID, '-Ed25519PrivateKeyPath', $env:ED25519_KEY_PATH)
+          $buildParams = @{
+            SkipDependencies = $true
+            SkipInstaller = $true
+            SkipSigning = $true
           }
-          ./build_windows_desktop.ps1 @args
+          if ($env:CERTIFICATE_THUMBPRINT) {
+            $buildParams['CertificateThumbprint'] = $env:CERTIFICATE_THUMBPRINT
+          }
+          if ($env:ED25519_KEY_PATH -and $env:ED25519_KEY_ID) {
+            $buildParams['Ed25519KeyId'] = $env:ED25519_KEY_ID
+            $buildParams['Ed25519PrivateKeyPath'] = $env:ED25519_KEY_PATH
+          }
+          ./build_windows_desktop.ps1 @buildParams
           if ($LASTEXITCODE -ne 0) { throw 'Building Chimera.exe failed' }
       - name: Sign Windows executable
         if: steps.signing.outputs.thumbprint != ''
@@ -237,12 +243,18 @@ jobs:
       - name: Build installer
         shell: pwsh
         env:
-          PYTHONUTF8: "1"
           CERTIFICATE_THUMBPRINT: ${{ steps.signing.outputs.thumbprint }}
         run: |
-          $args = @('-SkipDependencies', '-SkipExecutableBuild', '-SkipSigning', '-SkipReleaseMetadata')
-          if ($env:CERTIFICATE_THUMBPRINT) { $args += @('-CertificateThumbprint', $env:CERTIFICATE_THUMBPRINT) }
-          ./build_windows_desktop.ps1 @args
+          $installerParams = @{
+            SkipDependencies = $true
+            SkipExecutableBuild = $true
+            SkipSigning = $true
+            SkipReleaseMetadata = $true
+          }
+          if ($env:CERTIFICATE_THUMBPRINT) {
+            $installerParams['CertificateThumbprint'] = $env:CERTIFICATE_THUMBPRINT
+          }
+          ./build_windows_desktop.ps1 @installerParams
           if ($LASTEXITCODE -ne 0) { throw 'Building Chimera installer failed' }
       - name: Sign installer
         if: steps.signing.outputs.thumbprint != ''
