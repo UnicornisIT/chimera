@@ -644,6 +644,8 @@ def inspect_authenticode_signature(installer_path: Path) -> AuthenticodeEvidence
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             check=False,
