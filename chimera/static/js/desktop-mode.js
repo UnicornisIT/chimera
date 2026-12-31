@@ -21,7 +21,7 @@
     try {
       const info = await api.get_client_info();
       if (modeLabel) {
-        modeLabel.textContent = info.mode_label || 'Локальная база SQLite';
+        modeLabel.textContent = info.mode_label || 'Работать на этом компьютере';
       }
       if (serverRow && serverUrl) {
         const hasServer = info.mode === 'server' && Boolean(info.server_url);

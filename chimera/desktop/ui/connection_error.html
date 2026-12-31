@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256">
+  <link rel="icon" type="image/png" href="assets/chimera-head.png" sizes="512x512">
+  <title>Нет подключения · Chimera</title>
+  <link rel="stylesheet" href="system.css">
+  <script src="connection_error.js" defer></script>
+</head>
+<body>
+  <main class="system-view error-view">
+    <span class="error-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 8v5M12 17h.01"/>
+        <path d="M10.3 4.8 3.2 17a2 2 0 0 0 1.7 3h14.2a2 2 0 0 0 1.7-3L13.7 4.8a2 2 0 0 0-3.4 0Z"/>
+      </svg>
+    </span>
+    <h1 id="error-title">Не удалось подключиться к серверу организации</h1>
+    <p class="target-url" id="target-url" hidden></p>
+    <p class="error-message" id="error-message">Проверьте соединение и повторите попытку.</p>
+    <ul class="error-hints" id="error-hints"></ul>
+    <div class="system-actions">
+      <button type="button" class="button secondary" id="change-mode-button">Изменить режим работы</button>
+      <button type="button" class="button primary" id="retry-button">Повторить</button>
+    </div>
+    <p class="inline-status" id="inline-status" role="status"></p>
+  </main>
+</body>
+</html>

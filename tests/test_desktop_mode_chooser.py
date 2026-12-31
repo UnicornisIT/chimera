@@ -162,8 +162,8 @@ def test_first_launch_defaults_to_local_and_remember_checked(tmp_path: Path) -> 
     assert 'id="server-fields" class="fields-panel" hidden' in html
     assert 'id="remember-choice" name="remember" type="checkbox" checked' in html
     assert "Продолжить" in html
-    assert "Локальная база SQLite" in html
-    assert "Подключиться к серверу Chimera" in html
+    assert "Работать на этом компьютере" in html
+    assert "Подключиться к серверу организации" in html
     assert "<script>" not in html.lower()
     assert "Manticore" not in html
 
@@ -452,7 +452,7 @@ def test_chooser_web_prototype_and_csp(tmp_path: Path) -> None:
     resp = client.get("/", base_url=origin)
     assert resp.status_code == 200
     assert "script-src 'self'" in resp.headers["Content-Security-Policy"]
-    assert "Локальная база SQLite" in resp.get_data(as_text=True)
+    assert "Работать на этом компьютере" in resp.get_data(as_text=True)
 
     favicon = client.get("/favicon.ico", base_url=origin)
     assert favicon.status_code == 200 and len(favicon.data) > 0

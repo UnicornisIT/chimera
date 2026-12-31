@@ -36,11 +36,11 @@
           <label class="mode-card" for="mode-local">
             <input id="mode-local" type="radio" name="mode" value="local" checked>
             <span class="mode-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
             </span>
             <span class="mode-text">
-              <strong>Локальная база SQLite</strong>
-              <small>Работать на этом компьютере. Настройка сервера не требуется.</small>
+              <strong>Работать на этом компьютере</strong>
+              <small>Данные хранятся только на этом компьютере. Настройка сервера не требуется.</small>
             </span>
             <span class="mode-check" aria-hidden="true">&#10003;</span>
           </label>
@@ -51,15 +51,15 @@
               <svg viewBox="0 0 24 24"><path d="M4 6.5h16v11H4zM8 20h8M12 17.5V20"/></svg>
             </span>
             <span class="mode-text">
-              <strong>Подключиться к серверу Chimera</strong>
-              <small>Работа с общей базой организации через защищённый HTTPS-сервер.</small>
+              <strong>Подключиться к серверу организации</strong>
+              <small>Совместная работа с общей базой через защищённый HTTPS-сервер.</small>
             </span>
             <span class="mode-check" aria-hidden="true">&#10003;</span>
           </label>
         </fieldset>
 
         <div id="server-fields" class="fields-panel" hidden>
-          <label for="server-url">Адрес сервера Chimera (HTTPS)</label>
+          <label for="server-url">Адрес сервера организации (HTTPS)</label>
           <input
             id="server-url"
             name="server_url"
@@ -70,7 +70,7 @@
           >
           <p class="field-hint">
             <span class="secure-dot" aria-hidden="true"></span>
-            Используется только проверенный HTTPS-адрес веб-сервера Chimera. Прямое подключение к PostgreSQL не требуется и не используется.
+            Используется только проверенный защищённый адрес (HTTPS), выданный администратором вашей организации.
           </p>
         </div>
 
@@ -81,6 +81,18 @@
             <small>При следующем запуске сразу откроется выбранный режим. Позже режим можно сменить в настройках без переустановки.</small>
           </span>
         </label>
+
+        <details class="mode-help">
+          <summary>Подробнее о режимах</summary>
+          <p>
+            <strong>Работать на этом компьютере</strong> — автономная локальная база (SQLite) в профиле пользователя.
+            Синхронизация с другими компьютерами не выполняется.
+          </p>
+          <p>
+            <strong>Подключиться к серверу организации</strong> — вход в общий сервер Chimera (PostgreSQL 16 на сервере)
+            по HTTPS. Прямое подключение к базе данных с этого компьютера не используется.
+          </p>
+        </details>
 
         <div class="form-error" id="mode-error" role="alert" hidden></div>
 
