@@ -28,6 +28,7 @@ _EVENT_MODIFY_STATE = 0x0002
 _SYNCHRONIZE = 0x00100000
 _SW_RESTORE = 9
 _MB_ICONERROR = 0x00000010
+_MB_ICONINFORMATION = 0x00000040
 
 _WEBVIEW2_REG_PATHS: tuple[tuple[str, str], ...] = (
     ("HKLM", rf"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{WEBVIEW2_CLIENT_GUID}"),
@@ -156,6 +157,18 @@ def show_native_error(title: str, message: str) -> None:
             user32.MessageBoxW(None, message, title, _MB_ICONERROR)
             return
     print(f"{title}: {message}", file=sys.stderr)
+
+
+def show_native_info(title: str, message: str) -> None:
+    """Показывает системное информационное сообщение в Windows GUI либо stdout."""
+    if sys.platform == "win32":
+        import ctypes
+
+        with suppress(OSError, AttributeError):
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.MessageBoxW(None, message, title, _MB_ICONINFORMATION)
+            return
+    print(f"{title}: {message}")
 
 
 def instance_names(config_dir: Path, *, custom_config_dir: bool) -> tuple[str, str]:
