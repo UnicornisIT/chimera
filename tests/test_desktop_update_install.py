@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -418,10 +419,13 @@ def test_handoff_script_and_launcher_contract(tmp_path: Path) -> None:
     )
     for token in (
         "System.Threading.Mutex",
-        "WaitOne(0,$false)",
+        "WaitOne(0, $false)",
         "ReleaseMutex()",
         "Wait-Process -Id 1234",
         "Wait-Process -Id 4321",
+        "ProcessStartInfo",
+        "UseShellExecute = $true",
+        "Win32Exception",
         "/VERYSILENT",
         "/SUPPRESSMSGBOXES",
         "/NORESTART",
@@ -433,6 +437,7 @@ def test_handoff_script_and_launcher_contract(tmp_path: Path) -> None:
         "timeout",
         "O''Brien Тест",
         "--skip-update",
+        "PYINSTALLER_RESET_ENVIRONMENT",
     ):
         assert token in script
     # Скрипт не должен удалять пользовательские данные.
@@ -459,6 +464,372 @@ def test_handoff_script_and_launcher_contract(tmp_path: Path) -> None:
     assert env["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
     decoded = base64.b64decode(cmd[-1]).decode("utf-16le")
     assert "Chimera-Setup-0.2.0.exe" in decoded
+
+
+def _run_encoded_powershell(
+    script: str, *, timeout: float = 20.0
+) -> subprocess.CompletedProcess[str]:
+    system_root = Path(os.environ.get("SYSTEMROOT") or r"C:\Windows")
+    powershell = system_root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    return subprocess.run(  # noqa: S603
+        [
+            str(powershell),
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            encoded,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def _dead_pid() -> int:
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "pass"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    proc.wait(timeout=10)
+    return int(proc.pid)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 only")
+def test_handoff_script_parses_cleanly_in_windows_powershell(tmp_path: Path) -> None:
+    special = tmp_path / "O'Brien Тест Space"
+    installer = special / "Chimera-Setup-0.2.0.exe"
+    exe = special / "App Dir" / "Chimera.exe"
+    log_path = special / "logs" / "installer.log"
+    result_path = special / "updates" / INSTALL_RESULT_FILENAME
+    cfg_dir = special / "cfg dir"
+
+    for parent_pid in (None, 54321):
+        script = build_handoff_powershell_script(
+            installer_path=installer,
+            executable_path=exe,
+            log_path=log_path,
+            result_path=result_path,
+            target_version="0.2.0",
+            previous_version="0.1.0",
+            scope_switch="/ALLUSERS" if parent_pid else "/CURRENTUSER",
+            mutex_name="ChimeraDesktopInstaller-parse-test",
+            wait_pid=12345,
+            parent_pid=parent_pid,
+            relaunch_args=("--skip-update", "--config-dir", str(cfg_dir)),
+        )
+        encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
+        checker = (
+            f"$src = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}')); "
+            "$tokens = $null; $errs = $null; "
+            "[void][System.Management.Automation.Language.Parser]::ParseInput("
+            "$src, [ref]$tokens, [ref]$errs); "
+            "Write-Output ('PARSE_ERRORS=' + $errs.Count); "
+            "foreach ($e in $errs) { Write-Output ($e.Extent.Text + ' => ' + $e.Message) }"
+        )
+        completed = _run_encoded_powershell(checker)
+        assert completed.returncode == 0, completed.stderr or completed.stdout
+        assert "PARSE_ERRORS=0" in completed.stdout, completed.stdout
+
+
+def _wait_for_file(path: Path, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.is_file() and path.stat().st_size > 0:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"Timed out waiting for {path}")
+
+
+def _make_stub_exe(target_dir: Path) -> Path:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_exe = target_dir / "Chimera.exe"
+    shutil.copy2(Path(sys.executable), target_exe)
+    venv_cfg = Path(sys.executable).resolve().parents[1] / "pyvenv.cfg"
+    if venv_cfg.is_file():
+        shutil.copy2(venv_cfg, target_dir.parent / "pyvenv.cfg")
+    return target_exe
+
+
+def _open_exclusive_windows(path: Path) -> int:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    )
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    generic_read_write = 0x80000000 | 0x40000000
+    open_existing = 3
+    file_attribute_normal = 0x80
+    invalid_handle = ctypes.c_void_p(-1).value
+    handle = kernel32.CreateFileW(
+        str(path),
+        generic_read_write,
+        0,
+        None,
+        open_existing,
+        file_attribute_normal,
+        None,
+    )
+    assert handle and handle != invalid_handle
+    return int(handle)
+
+
+def _close_handle_windows(handle: int) -> None:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.CloseHandle(handle)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 only")
+def test_handoff_script_live_execution_in_windows_powershell(tmp_path: Path) -> None:
+    dead_pid = _dead_pid()
+    base_dir = tmp_path / "O'Brien Тест Space"
+    app_dir = base_dir / "App Dir"
+    cfg_dir = base_dir / "cfg dir"
+    updates_dir = cfg_dir / "updates"
+    logs_dir = cfg_dir / "logs"
+    updates_dir.mkdir(parents=True, exist_ok=True)
+    logs_dir.mkdir(parents=True, exist_ok=True)
+
+    target_exe = _make_stub_exe(app_dir)
+    log_path = logs_dir / "installer.log"
+    result_path = updates_dir / INSTALL_RESULT_FILENAME
+
+    relaunch_probe = base_dir / "relaunch_probe.py"
+    relaunch_marker = base_dir / "relaunch.json"
+    relaunch_probe.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "Path(sys.argv[1]).write_text("
+        "json.dumps({'argv': sys.argv[2:], "
+        "'reset': os.environ.get('PYINSTALLER_RESET_ENVIRONMENT')},"
+        " ensure_ascii=False), encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+
+    stubs_dir = tmp_path / "stubs"
+    stubs_dir.mkdir(parents=True, exist_ok=True)
+    installer_probe = stubs_dir / "installer_probe.py"
+    installer_marker = stubs_dir / "installer.json"
+    installer_probe.write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "code = int(sys.argv[1])\n"
+        "Path(sys.argv[2]).write_text("
+        "json.dumps({'argv': sys.argv[3:]}, ensure_ascii=False), encoding='utf-8')\n"
+        "sys.exit(code)\n",
+        encoding="utf-8",
+    )
+
+    def make_stub_installer(name: str, exit_code: int) -> Path:
+        stub = stubs_dir / name
+        stub.write_text(
+            f'@echo off\r\nchcp 65001 >nul\r\n"{sys.executable}" "{installer_probe}" {exit_code} '
+            f'"{installer_marker}" %*\r\nexit /b %ERRORLEVEL%\r\n',
+            encoding="utf-8",
+        )
+        return stub
+
+    sentinels = {
+        cfg_dir / "chimera.db": b"sqlite-sentinel",
+        cfg_dir / "secret_key": b"secret-sentinel",
+        cfg_dir / "data_encryption.key": b"enc-sentinel",
+        cfg_dir / "client-config.json": b'{"version":1,"mode":"local","server_url":null}',
+    }
+    for path, content in sentinels.items():
+        path.write_bytes(content)
+
+    def reset_markers() -> None:
+        for p in (relaunch_marker, installer_marker, result_path):
+            p.unlink(missing_ok=True)
+
+    relaunch_args = (
+        str(relaunch_probe),
+        str(relaunch_marker),
+        "--skip-update",
+        "--config-dir",
+        str(cfg_dir),
+    )
+
+    # 1. Success (exit 0) + relaunch with PYINSTALLER_RESET_ENVIRONMENT=1.
+    reset_markers()
+    stub_ok = make_stub_installer("stub_ok.cmd", 0)
+    mutex_name = install_mutex_name(cfg_dir, custom_config_dir=True)
+    completed = _run_encoded_powershell(
+        build_handoff_powershell_script(
+            installer_path=stub_ok,
+            executable_path=target_exe,
+            log_path=log_path,
+            result_path=result_path,
+            target_version="0.2.0",
+            previous_version="0.1.0",
+            scope_switch="/CURRENTUSER",
+            mutex_name=mutex_name,
+            wait_pid=dead_pid,
+            relaunch_args=relaunch_args,
+            file_unlock_timeout=3,
+        )
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    _wait_for_file(relaunch_marker)
+    inst_payload = json.loads(installer_marker.read_text(encoding="utf-8"))
+    joined = " ".join(inst_payload["argv"])
+    assert "/VERYSILENT" in joined
+    assert "/CURRENTUSER" in joined
+    assert f"/DIR={app_dir}" in joined
+    assert f"/LOG={log_path}" in joined
+    rel_payload = json.loads(relaunch_marker.read_text(encoding="utf-8"))
+    assert rel_payload["reset"] == "1"
+    assert rel_payload["argv"] == ["--skip-update", "--config-dir", str(cfg_dir)]
+    res_ok = consume_install_result(cfg_dir, current_version="0.2.0")
+    assert res_ok is not None and res_ok.ok is True and res_ok.status is InstallOutcome.SUCCEEDED
+    assert is_install_in_progress(cfg_dir, custom_config_dir=True) is False
+
+    # 2. UAC cancelled (exit 2) preserves profile sentinels.
+    reset_markers()
+    stub_cancel = make_stub_installer("stub_cancel.cmd", 2)
+    completed = _run_encoded_powershell(
+        build_handoff_powershell_script(
+            installer_path=stub_cancel,
+            executable_path=target_exe,
+            log_path=log_path,
+            result_path=result_path,
+            target_version="0.2.0",
+            previous_version="0.1.0",
+            scope_switch="/CURRENTUSER",
+            mutex_name=mutex_name,
+            wait_pid=dead_pid,
+            relaunch_args=relaunch_args,
+            file_unlock_timeout=3,
+        )
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    _wait_for_file(relaunch_marker)
+    res_cancel = consume_install_result(cfg_dir, current_version="0.1.0")
+    assert res_cancel is not None and res_cancel.status is InstallOutcome.UAC_CANCELLED
+    assert res_cancel.exit_code == 2 and res_cancel.is_error is False
+    for path, content in sentinels.items():
+        assert path.read_bytes() == content
+
+    # 3. Installer failure (exit 1).
+    reset_markers()
+    stub_fail = make_stub_installer("stub_fail.cmd", 1)
+    completed = _run_encoded_powershell(
+        build_handoff_powershell_script(
+            installer_path=stub_fail,
+            executable_path=target_exe,
+            log_path=log_path,
+            result_path=result_path,
+            target_version="0.2.0",
+            previous_version="0.1.0",
+            scope_switch="/CURRENTUSER",
+            mutex_name=mutex_name,
+            wait_pid=dead_pid,
+            relaunch_args=relaunch_args,
+            file_unlock_timeout=3,
+        )
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    _wait_for_file(relaunch_marker)
+    res_fail = consume_install_result(cfg_dir, current_version="0.1.0")
+    assert res_fail is not None and res_fail.status is InstallOutcome.FAILED
+    assert res_fail.exit_code == 1 and res_fail.is_error is True
+
+    # 4. Missing/blocked installer triggers wrapped Win32Exception(2) -> status='blocked'.
+    reset_markers()
+    missing_installer = base_dir / "does-not-exist.exe"
+    completed = _run_encoded_powershell(
+        build_handoff_powershell_script(
+            installer_path=missing_installer,
+            executable_path=target_exe,
+            log_path=log_path,
+            result_path=result_path,
+            target_version="0.2.0",
+            previous_version="0.1.0",
+            scope_switch="/CURRENTUSER",
+            mutex_name=mutex_name,
+            wait_pid=dead_pid,
+            relaunch_args=relaunch_args,
+            file_unlock_timeout=3,
+        )
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    _wait_for_file(relaunch_marker)
+    res_blocked = consume_install_result(cfg_dir, current_version="0.1.0")
+    assert res_blocked is not None and res_blocked.status is InstallOutcome.BLOCKED
+    assert res_blocked.exit_code == 2 and res_blocked.is_error is True
+
+    # 5. Concurrent InstallGuard mutex held in Python prevents script from running installer.
+    reset_markers()
+    guard = InstallGuard(cfg_dir, custom_config_dir=True)
+    assert guard.acquire() is True
+    try:
+        completed = _run_encoded_powershell(
+            build_handoff_powershell_script(
+                installer_path=stub_ok,
+                executable_path=target_exe,
+                log_path=log_path,
+                result_path=result_path,
+                target_version="0.2.0",
+                previous_version="0.1.0",
+                scope_switch="/CURRENTUSER",
+                mutex_name=mutex_name,
+                wait_pid=dead_pid,
+                relaunch_args=relaunch_args,
+                file_unlock_timeout=3,
+            )
+        )
+        assert completed.returncode == 0, completed.stderr or completed.stdout
+        assert not installer_marker.exists()
+        assert not result_path.exists()
+        assert not relaunch_marker.exists()
+    finally:
+        guard.release()
+
+    # 6. Locked target EXE triggers status='timeout' without running installer.
+    reset_markers()
+    locked_exe = base_dir / "locked" / "Chimera.exe"
+    locked_exe.parent.mkdir(parents=True, exist_ok=True)
+    locked_exe.write_bytes(b"MZ-locked")
+    handle = _open_exclusive_windows(locked_exe)
+    try:
+        _run_encoded_powershell(
+            build_handoff_powershell_script(
+                installer_path=stub_ok,
+                executable_path=locked_exe,
+                log_path=log_path,
+                result_path=result_path,
+                target_version="0.2.0",
+                previous_version="0.1.0",
+                scope_switch="/CURRENTUSER",
+                mutex_name=mutex_name,
+                wait_pid=dead_pid,
+                relaunch_args=relaunch_args,
+                file_unlock_timeout=1,
+            )
+        )
+    finally:
+        _close_handle_windows(handle)
+    assert not installer_marker.exists()
+    res_timeout = consume_install_result(cfg_dir, current_version="0.1.0")
+    assert res_timeout is not None and res_timeout.status is InstallOutcome.TIMEOUT
+    assert res_timeout.is_error is True
 
 
 # --- Чтение install-result.json и сохранность данных ---
@@ -711,6 +1082,7 @@ vm.runInContext(source, ctx);
   assert.equal(installBtn.hidden, false);
   assert.equal(installBtn.disabled, false);
   assert.equal(installBtn.textContent, 'Перезапустить и установить');
+  state.stable.error = 'Установка обновления уже выполняется в другом процессе.';
   installBtn.click();
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
@@ -718,6 +1090,17 @@ vm.runInContext(source, ctx);
   assert.equal(installBtn.disabled, true);
   assert.equal(installBtn.textContent, 'Установка…');
   assert.equal(preview.querySelector('[data-check-update]').disabled, true);
+  state.stable.state = 'downloaded';
+  // Trigger another poll via mock timer bypass by clicking preview check
+  ctx.window.pywebview.api.check_for_update = async () => structuredClone(state.preview);
+  preview.querySelector('[data-check-update]').disabled = false;
+  preview.querySelector('[data-check-update]').click();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(
+    stable.querySelector('[data-update-status]').textContent,
+    'Установка обновления уже выполняется в другом процессе.'
+  );
   console.log('JS_INSTALL_ACCEPTANCE_PASS');
 })().catch((err) => { console.error(err); process.exit(1); });
 """

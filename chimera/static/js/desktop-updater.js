@@ -84,6 +84,7 @@
         return `Скачивание версии ${next}: ${percent}% (${done} из ${total} МБ).`;
       }
       case 'downloaded':
+        if (value.error) return value.error;
         return value.install_supported
           ? `Версия ${next} загружена и проверена. Нажмите «Перезапустить и установить», чтобы применить обновление.`
           : `Версия ${next} загружена и прошла проверку подлинности. Установка доступна в установленной Windows-версии приложения.`;
@@ -360,7 +361,7 @@
       } else if (selected.state === 'installing') {
         title.textContent = `Установка обновления ${selected.version}`;
       } else if (selected.state === 'error') {
-        title.textContent = 'Не удалось загрузить обновление';
+        title.textContent = 'Ошибка обновления';
       } else {
         title.textContent = `Доступно обновление ${selected.version}`;
       }

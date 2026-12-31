@@ -114,6 +114,8 @@ def _windows_kernel32() -> Any:
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
     kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.ReleaseMutex.argtypes = (wintypes.HANDLE,)
+    kernel32.ReleaseMutex.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
     kernel32.CloseHandle.restype = wintypes.BOOL
     return kernel32
@@ -150,7 +152,7 @@ class InstallGuard:
         import ctypes
 
         kernel32 = _windows_kernel32()
-        handle = kernel32.CreateMutexW(None, False, self._mutex_name)
+        handle = kernel32.CreateMutexW(None, True, self._mutex_name)
         if not handle:
             return False
         if ctypes.get_last_error() == _ERROR_ALREADY_EXISTS:
@@ -194,7 +196,9 @@ class InstallGuard:
         self._acquired = False
         if sys.platform == "win32" and self._mutex_handle:
             with suppress(Exception):
-                _windows_kernel32().CloseHandle(self._mutex_handle)
+                kernel32 = _windows_kernel32()
+                kernel32.ReleaseMutex(self._mutex_handle)
+                kernel32.CloseHandle(self._mutex_handle)
             self._mutex_handle = None
         if self._lock_stream is not None:
             with suppress(OSError):
@@ -333,6 +337,18 @@ def _ps_literal(value: str | Path) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def _inno_arguments(scope_switch: str, install_dir: Path, log_path: Path) -> str:
+    dir_str = str(install_dir)
+    log_str = str(log_path)
+    for raw in (dir_str, log_str):
+        if any(ch in raw for ch in ('"', "\r", "\n")):
+            raise ValueError("Путь установки содержит недопустимые символы.")
+    return (
+        f"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART {scope_switch} "
+        f'/CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DIR="{dir_str}" /LOG="{log_str}"'
+    )
+
+
 def build_handoff_powershell_script(
     *,
     installer_path: Path,
@@ -359,112 +375,155 @@ def build_handoff_powershell_script(
     if process_wait_timeout <= 0 or file_unlock_timeout <= 0:
         raise ValueError("Таймаут ожидания должен быть положительным.")
 
-    install_dir = executable_path.parent
-    args_list = [
-        "/VERYSILENT",
-        "/SUPPRESSMSGBOXES",
-        "/NORESTART",
-        scope_switch,
-        "/CLOSEAPPLICATIONS",
-        "/NORESTARTAPPLICATIONS",
-        f'/DIR="{install_dir}"',
-        f'/LOG="{log_path}"',
-    ]
-    installer_args_ps = "@(" + ",".join(_ps_literal(item) for item in args_list) + ")"
-    relaunch_args_ps = "@(" + ",".join(_ps_literal(item) for item in relaunch_args) + ")"
+    inno_args = _inno_arguments(scope_switch, executable_path.parent, log_path)
+    relaunch_cmdline = subprocess.list2cmdline(list(relaunch_args)) if relaunch_args else ""
+    result_tmp = result_path.with_name(f".{result_path.name}.tmp")
+    cancelled_codes = ", ".join(str(code) for code in sorted(INNO_CANCELLED_EXIT_CODES))
 
-    parent_wait_block = ""
+    parent_wait_lines = ""
     if parent_pid is not None:
-        parent_wait_block = (
-            f"if (Get-Process -Id {parent_pid} -ErrorAction SilentlyContinue) {{ "
-            f"Wait-Process -Id {parent_pid} -Timeout {process_wait_timeout} "
-            "-ErrorAction SilentlyContinue; "
-            f"if (Get-Process -Id {parent_pid} -ErrorAction SilentlyContinue) {{ "
-            "$result.status='timeout'; $result.message='Parent process did not exit'; return "
-            "} } }; "
+        parent_wait_lines = (
+            f"    if ($canProceed) {{\n"
+            f"        $pp = Get-Process -Id {parent_pid} -ErrorAction SilentlyContinue\n"
+            f"        $ppPath = $null\n"
+            f"        if ($pp) {{ try {{ $ppPath = $pp.Path }} catch {{}} }}\n"
+            f"        if ($pp -and $ppPath -and ($ppPath -ieq $exePath)) {{\n"
+            f"            Wait-Process -Id {parent_pid} -Timeout {process_wait_timeout} "
+            f"-ErrorAction SilentlyContinue\n"
+            f"            if (Get-Process -Id {parent_pid} -ErrorAction SilentlyContinue) {{\n"
+            f"                $result.status = 'timeout'\n"
+            f"                $result.message = 'Parent process did not exit'\n"
+            f"                $canProceed = $false\n"
+            f"            }}\n"
+            f"        }}\n"
+            f"    }}\n"
         )
 
-    relaunch_stmt = (
-        f"if (Test-Path -LiteralPath {_ps_literal(executable_path)}) {{ "
-        f"Start-Process -FilePath {_ps_literal(executable_path)} "
-        f"-ArgumentList {relaunch_args_ps} -WindowStyle Hidden }}"
-        if relaunch_args
-        else (
-            f"if (Test-Path -LiteralPath {_ps_literal(executable_path)}) {{ "
-            f"Start-Process -FilePath {_ps_literal(executable_path)} -WindowStyle Hidden }}"
-        )
+    relaunch_args_line = (
+        f"        $rpsi.Arguments = {_ps_literal(relaunch_cmdline)}\n" if relaunch_cmdline else ""
     )
 
-    result_tmp = result_path.with_name(f".{result_path.name}.tmp")
-    cancelled_codes = ",".join(str(code) for code in sorted(INNO_CANCELLED_EXIT_CODES))
-
     return (
-        "$ErrorActionPreference='Stop'; "
-        f"$mutexName={_ps_literal(mutex_name)}; "
-        "$created=$false; "
-        "$mutex=New-Object System.Threading.Mutex($false,$mutexName,[ref]$created); "
-        "$hasLock=$false; "
-        "try { $hasLock=$mutex.WaitOne(0,$false) } "
-        "catch [System.Threading.AbandonedMutexException] { $hasLock=$true }; "
-        "if (-not $hasLock) { $mutex.Dispose(); exit 0 }; "
-        "$result=@{"
-        f"schema_version={INSTALL_RESULT_SCHEMA_VERSION};"
-        "ok=$false;"
-        "status='failed';"
-        "exit_code=-1;"
-        f"target_version={_ps_literal(target_version)};"
-        f"previous_version={_ps_literal(previous_version)}"
-        "}; "
-        "try { "
-        f"if (Get-Process -Id {wait_pid} -ErrorAction SilentlyContinue) {{ "
-        f"Wait-Process -Id {wait_pid} -Timeout {process_wait_timeout} "
-        "-ErrorAction SilentlyContinue; "
-        f"if (Get-Process -Id {wait_pid} -ErrorAction SilentlyContinue) {{ "
-        "$result.status='timeout'; $result.message='Process did not exit'; return "
-        "} } }; "
-        f"{parent_wait_block}"
-        f"$exePath={_ps_literal(executable_path)}; "
-        f"$deadline=(Get-Date).AddSeconds({file_unlock_timeout}); "
-        "while ((Test-Path -LiteralPath $exePath) -and ((Get-Date) -lt $deadline)) { "
-        "try { "
-        "$fs=[System.IO.File]::Open($exePath,[System.IO.FileMode]::Open,"
-        "[System.IO.FileAccess]::ReadWrite,[System.IO.FileShare]::None); "
-        "$fs.Dispose(); break "
-        "} catch { Start-Sleep -Milliseconds 250 } }; "
-        "if (Test-Path -LiteralPath $exePath) { "
-        "try { "
-        "$fs=[System.IO.File]::Open($exePath,[System.IO.FileMode]::Open,"
-        "[System.IO.FileAccess]::ReadWrite,[System.IO.FileShare]::None); "
-        "$fs.Dispose() "
-        "} catch { "
-        "$result.status='timeout'; $result.message='Executable is still locked'; return } }; "
-        "try { "
-        f"$proc=Start-Process -FilePath {_ps_literal(installer_path)} "
-        f"-ArgumentList {installer_args_ps} -WindowStyle Hidden -PassThru -Wait; "
-        "$result.exit_code=[int]$proc.ExitCode; "
-        "if ($proc.ExitCode -eq 0) { $result.ok=$true; $result.status='succeeded' } "
-        f"elseif (@({cancelled_codes}) -contains [int]$proc.ExitCode) "
-        "{ $result.status='uac_cancelled' } "
-        "else { $result.status='failed' } "
-        "} catch [System.ComponentModel.Win32Exception] { "
-        f"if ($_.Exception.NativeErrorCode -eq {WIN32_ERROR_CANCELLED}) {{ "
-        f"$result.status='uac_cancelled'; $result.exit_code={WIN32_ERROR_CANCELLED} "
-        "} else { "
-        "$result.status='blocked'; $result.exit_code=[int]$_.Exception.NativeErrorCode "
-        "} } "
-        "} catch { "
-        "$result.status='failed' "
-        "} finally { "
-        "try { "
-        f"$json=$result | ConvertTo-Json -Compress; "
-        f"Set-Content -LiteralPath {_ps_literal(result_tmp)} -Value $json -Encoding UTF8; "
-        f"Move-Item -LiteralPath {_ps_literal(result_tmp)} "
-        f"-Destination {_ps_literal(result_path)} -Force "
-        "} catch {}; "
-        "if ($hasLock) { try { $mutex.ReleaseMutex() } catch {} }; "
-        "$mutex.Dispose(); "
-        f"{relaunch_stmt} "
-        "}"
+        "$ErrorActionPreference = 'Stop'\n"
+        f"$mutexName = {_ps_literal(mutex_name)}\n"
+        "$created = $false\n"
+        "$mutex = New-Object System.Threading.Mutex($false, $mutexName, [ref]$created)\n"
+        "$hasLock = $false\n"
+        "try {\n"
+        "    $hasLock = $mutex.WaitOne(0, $false)\n"
+        "} catch [System.Threading.AbandonedMutexException] {\n"
+        "    $hasLock = $true\n"
+        "}\n"
+        "if (-not $hasLock) {\n"
+        "    $mutex.Dispose()\n"
+        "    exit 0\n"
+        "}\n"
+        "$result = @{\n"
+        f"    schema_version = {INSTALL_RESULT_SCHEMA_VERSION}\n"
+        "    ok = $false\n"
+        "    status = 'failed'\n"
+        "    exit_code = -1\n"
+        f"    target_version = {_ps_literal(target_version)}\n"
+        f"    previous_version = {_ps_literal(previous_version)}\n"
+        "}\n"
+        f"$exePath = {_ps_literal(executable_path)}\n"
+        "$canProceed = $true\n"
+        "try {\n"
+        f"    if (Get-Process -Id {wait_pid} -ErrorAction SilentlyContinue) {{\n"
+        f"        Wait-Process -Id {wait_pid} -Timeout {process_wait_timeout} "
+        "-ErrorAction SilentlyContinue\n"
+        f"        if (Get-Process -Id {wait_pid} -ErrorAction SilentlyContinue) {{\n"
+        "            $result.status = 'timeout'\n"
+        "            $result.message = 'Process did not exit'\n"
+        "            $canProceed = $false\n"
+        "        }\n"
+        "    }\n"
+        f"{parent_wait_lines}"
+        "    if ($canProceed) {\n"
+        f"        $deadline = (Get-Date).AddSeconds({file_unlock_timeout})\n"
+        "        while ((Test-Path -LiteralPath $exePath) -and ((Get-Date) -lt $deadline)) {\n"
+        "            try {\n"
+        "                $fs = [System.IO.File]::Open("
+        "$exePath, [System.IO.FileMode]::Open, "
+        "[System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)\n"
+        "                $fs.Dispose()\n"
+        "                break\n"
+        "            } catch {\n"
+        "                Start-Sleep -Milliseconds 250\n"
+        "            }\n"
+        "        }\n"
+        "        if (Test-Path -LiteralPath $exePath) {\n"
+        "            try {\n"
+        "                $fs = [System.IO.File]::Open("
+        "$exePath, [System.IO.FileMode]::Open, "
+        "[System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)\n"
+        "                $fs.Dispose()\n"
+        "            } catch {\n"
+        "                $result.status = 'timeout'\n"
+        "                $result.message = 'Executable is still locked'\n"
+        "                $canProceed = $false\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "    if ($canProceed) {\n"
+        "        try {\n"
+        "            $psi = New-Object System.Diagnostics.ProcessStartInfo\n"
+        f"            $psi.FileName = {_ps_literal(installer_path)}\n"
+        f"            $psi.Arguments = {_ps_literal(inno_args)}\n"
+        "            $psi.UseShellExecute = $true\n"
+        "            $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden\n"
+        "            $proc = [System.Diagnostics.Process]::Start($psi)\n"
+        "            if ($null -eq $proc) {\n"
+        "                $result.status = 'failed'\n"
+        "            } else {\n"
+        "                $proc.WaitForExit()\n"
+        "                $code = [int]$proc.ExitCode\n"
+        "                $result.exit_code = $code\n"
+        "                if ($code -eq 0) {\n"
+        "                    $result.ok = $true\n"
+        "                    $result.status = 'succeeded'\n"
+        f"                }} elseif (@({cancelled_codes}) -contains $code) {{\n"
+        "                    $result.status = 'uac_cancelled'\n"
+        "                } else {\n"
+        "                    $result.status = 'failed'\n"
+        "                }\n"
+        "            }\n"
+        "        } catch {\n"
+        "            $ex = $_.Exception\n"
+        "            while ($ex -and -not ($ex -is [System.ComponentModel.Win32Exception])) {\n"
+        "                $ex = $ex.InnerException\n"
+        "            }\n"
+        "            if ($ex -is [System.ComponentModel.Win32Exception]) {\n"
+        "                $result.exit_code = [int]$ex.NativeErrorCode\n"
+        f"                if ($ex.NativeErrorCode -eq {WIN32_ERROR_CANCELLED}) {{\n"
+        "                    $result.status = 'uac_cancelled'\n"
+        "                } else {\n"
+        "                    $result.status = 'blocked'\n"
+        "                }\n"
+        "            } else {\n"
+        "                $result.status = 'failed'\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "} finally {\n"
+        "    try {\n"
+        "        $json = $result | ConvertTo-Json -Compress\n"
+        f"        Set-Content -LiteralPath {_ps_literal(result_tmp)} -Value $json -Encoding UTF8\n"
+        f"        Move-Item -LiteralPath {_ps_literal(result_tmp)} "
+        f"-Destination {_ps_literal(result_path)} -Force\n"
+        "    } catch {}\n"
+        "    if ($hasLock) { try { $mutex.ReleaseMutex() } catch {} }\n"
+        "    $mutex.Dispose()\n"
+        "    if (Test-Path -LiteralPath $exePath) {\n"
+        "        $rpsi = New-Object System.Diagnostics.ProcessStartInfo\n"
+        "        $rpsi.FileName = $exePath\n"
+        f"{relaunch_args_line}"
+        "        $rpsi.UseShellExecute = $false\n"
+        "        $rpsi.CreateNoWindow = $true\n"
+        "        $rpsi.EnvironmentVariables['PYINSTALLER_RESET_ENVIRONMENT'] = '1'\n"
+        "        [void][System.Diagnostics.Process]::Start($rpsi)\n"
+        "    }\n"
+        "}\n"
     )
 
 

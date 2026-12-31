@@ -26,15 +26,20 @@
      размера, `SHA-256`, анти-отката и подписи издателя (TOCTOU) непосредственно
      перед запуском;
    - `build_handoff_powershell_script()` и `launch_installer_after_exit()` —
-     запуск отдельного скрытого PowerShell-процесса с
+     запуск отдельного скрытого PowerShell 5.1-процесса (многострочный
+     валидный скрипт, проверенный системным парсером PowerShell 5.1) с
      `PYINSTALLER_RESET_ENVIRONMENT=1` (без изменения `os.environ` текущего
      процесса), который захватывает мьютекс, дожидается завершения клиента и
-     родительского bootloader (с таймаутом), дожидается освобождения файла EXE,
-     запускает Inno Setup (`/VERYSILENT`, `/SUPPRESSMSGBOXES`, `/NORESTART`,
-     `/CLOSEAPPLICATIONS`, `/NORESTARTAPPLICATIONS`, `/DIR=`, `/LOG=`),
-     корректно обрабатывает отмену UAC (`1223`, коды выхода `2`/`5`), атомарно
-     записывает `install-result.json`, освобождает мьютекс и перезапускает
-     приложение с `--skip-update` без удаления `%LOCALAPPDATA%\Chimera`;
+     родительского bootloader (при совпадении пути образа `parent_pid` с
+     `exePath`), дожидается освобождения файла EXE, запускает Inno Setup через
+     `ProcessStartInfo` (`UseShellExecute = $true`, `/VERYSILENT`,
+     `/SUPPRESSMSGBOXES`, `/NORESTART`, `/CLOSEAPPLICATIONS`,
+     `/NORESTARTAPPLICATIONS`, проверенные `/DIR=` и `/LOG=`), корректно
+     разворачивает `Win32Exception` из `InnerException` и обрабатывает отмену
+     UAC (`1223`, коды выхода `2`/`5`), атомарно записывает
+     `install-result.json`, освобождает мьютекс и перезапускает приложение с
+     `subprocess.list2cmdline(...)` и `PYINSTALLER_RESET_ENVIRONMENT=1` без
+     удаления `%LOCALAPPDATA%\Chimera`;
    - `consume_install_result()` — читает и удаляет `install-result.json` после
      перезапуска; при успехе удаляет только временный установщик из
      `updates/staging`, не затрагивая `chimera.db`, ключи, вложения и
@@ -61,27 +66,59 @@
      уведомлении кнопка «Перезапустить и установить» переходит в `Установка…`
      и скрывает «Закрыть».
 4. **Тесты и документация**:
-   - добавлен `tests/test_desktop_update_install.py` (11 синтетических и
-     контрактных тестов, включая JS/DOM-тест перехода `downloaded → installing`
-     через Node);
+   - добавлен `tests/test_desktop_update_install.py` (13 тестов: 11 контрактных
+     и синтетических, включая JS/DOM-тест перехода `downloaded → installing` и
+     показа ошибки в `downloaded` через Node, плюс 2 живых теста на реальном
+     Windows PowerShell 5.1 — парсинг скрипта с пробелами, кириллицей и
+     апострофом и выполнение 6 сценариев: успех, отмена UAC `exit 2`, ошибка
+     `exit 1`, `Win32Exception(2)` → `blocked`, удержание `InstallGuard`-мьютекса
+     из Python и таймаут эксклюзивно заблокированного EXE);
    - обновлён белый список методов и проверка сигнатуры `install_update` в
      `tests/test_desktop_update_trust.py`;
    - обновлены `docs/installation.md` и `docs/project-structure.md`.
+
+## Дефекты, найденные и исправленные при живом прогоне Windows
+
+1. **Синтаксис PowerShell 5.1 в `build_handoff_powershell_script()`**:
+   парсер `System.Management.Automation.Language.Parser::ParseInput` выявлял
+   лишние закрывающие скобки (3 ошибки без `parent_pid`, 4 с `parent_pid`).
+   Скрипт переписан в читаемом многострочном виде с управляющим флагом
+   `$canProceed` и проверяется живым тестом парсинга.
+2. **Владение Win32-мьютексом в `InstallGuard`**:
+   `CreateMutexW` вызывался с `bInitialOwner=False`, без `ReleaseMutex()`.
+   Исправлено на `CreateMutexW(None, True, ...)` и явный `ReleaseMutex()` перед
+   `CloseHandle()`, чтобы `Mutex.WaitOne(0, $false)` в PowerShell блокировал
+   второй экземпляр при удержании блокировки из Python.
+3. **Запуск установщика, развёртывание `Win32Exception` и экранирование путей**:
+   переход со `Start-Process` на `[System.Diagnostics.ProcessStartInfo]` с
+   `UseShellExecute = $true` (обход цепочки `InnerException` для
+   `Win32Exception`), валидация `"`/`\r`/`\n` в `/DIR` и `/LOG`, а для
+   перезапуска — `UseShellExecute = $false`, `subprocess.list2cmdline(...)` и
+   явный `EnvironmentVariables['PYINSTALLER_RESET_ENVIRONMENT'] = '1'`.
+4. **Ожидание `parent_pid`**: добавлена проверка совпадения пути образа
+   `$pp.Path -ieq $exePath`, чтобы исключить ожидание `explorer.exe` или
+   переиспользованного PID.
+5. **Отображение ошибок в UI и устаревший комментарий**:
+   в `chimera/static/js/desktop-updater.js` состояние `downloaded` теперь
+   показывает текст `value.error` (например, конфликт параллельной установки),
+   а заголовок уведомления об ошибке изменён на «Ошибка обновления»; из
+   `chimera/desktop/updater.py` удалена устаревшая строка про отсутствие запуска
+   установщика.
 
 ## Выполненные проверки
 
 | Проверка | Статус |
 |---|---|
 | `node --check chimera/static/js/desktop-updater.js` | **PASS** (exit 0) |
-| `.venv\Scripts\ruff.exe format --check .` | **PASS** (121 files already formatted) |
+| `.venv\Scripts\ruff.exe format --check .` | **PASS** (122 files already formatted) |
 | `.venv\Scripts\ruff.exe check .` | **PASS** (All checks passed!) |
 | `.venv\Scripts\mypy.exe` | **PASS** (67 source files, 0 issues) |
 | `.venv\Scripts\mypy.exe --platform linux` | **PASS** (67 source files, 0 issues) |
 | `.venv\Scripts\python.exe sync_app_metadata.py --check` | **PASS** (exit 0) |
+| `.venv\Scripts\python.exe scripts/check_forbidden_files.py` | **PASS** (exit 0) |
 | `git diff --check` | **PASS** (exit 0) |
-| `pytest tests/test_desktop_update_install.py` | **PASS** (11/11 passed, включая JS/DOM-тест) |
-| Таргетированный прогон (`install`, `updater`, `update_trust`, `packaging`, `mode_chooser`, `startup_ui`, `platform`, `navigation`) | **PASS** (167 passed + 4 junction вне песочницы) |
-| Полный `pytest` на SQLite (Windows) | **PASS** (464 в песочнице + 12 NTFS/junction/ACL вне песочницы = 476 passed, 2 PG-теста пропущены) |
+| `pytest tests/test_desktop_update_install.py` | **PASS** (13/13 passed, включая живой парсинг и 6 сценариев PowerShell 5.1) |
+| Полный `pytest` на SQLite (Windows) | **PASS** (466 в песочнице + 12 NTFS/junction/ACL вне песочницы = 478 passed, 2 PG-теста пропущены) |
 
 ## Запланированные / не выполнявшиеся проверки
 
