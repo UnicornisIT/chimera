@@ -50,6 +50,10 @@ def create_chooser_app(controller: DesktopController, *, authority: str | None =
     def index() -> Any:
         return _serve_ui("setup.html")
 
+    @app.get("/setup.html")
+    def setup_html() -> Any:
+        return _serve_ui("setup.html")
+
     @app.get("/setup.css")
     def setup_css() -> Any:
         return _serve_ui("setup.css")

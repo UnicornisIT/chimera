@@ -118,6 +118,8 @@ def _check_desktop_location(path: Path, *, name: str) -> None:
     bundle = getattr(sys, "_MEIPASS", None)
     if bundle:
         roots.append(Path(bundle))
+    if getattr(sys, "frozen", False):
+        roots.append(Path(sys.executable).resolve().parent)
     if any(path.is_relative_to(root.resolve()) for root in roots):
         raise ConfigError(f"{name}: данные нельзя хранить в каталоге сборки или установщика")
 
