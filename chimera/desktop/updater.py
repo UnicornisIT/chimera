@@ -37,6 +37,12 @@ from urllib.parse import urlsplit
 
 from chimera.desktop.config import ClientConfigError, _check_not_bundle_dir, _reject_links
 from chimera.desktop.runtime import bundle_root
+from chimera.desktop.update_install import (
+    confirm_native_install,
+    is_install_in_progress,
+    launch_installer_after_exit,
+    verify_staged_installer_for_install,
+)
 from chimera.desktop.update_trust import (
     MAX_API_RESPONSE_BYTES,
     MAX_MANIFEST_BYTES,
@@ -96,6 +102,8 @@ _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 HttpOpenCallable = Callable[[urllib.request.Request, float], Any]
 AuthenticodeInspector = Callable[[Path], AuthenticodeEvidence]
 ProgressCallback = Callable[[int, int], None]
+InstallConfirmCallback = Callable[[str], bool]
+InstallLauncherCallback = Callable[[Path, str, str], None]
 
 log = logging.getLogger("chimera.desktop")
 
@@ -960,6 +968,11 @@ class ChannelUpdater:
         http_open: HttpOpenCallable | None = None,
         ssl_context: ssl.SSLContext | None = None,
         authenticode_inspector: AuthenticodeInspector | None = None,
+        install_allowed: bool = False,
+        confirm_install: InstallConfirmCallback | None = None,
+        install_launcher: InstallLauncherCallback | None = None,
+        on_request_close: Callable[[], None] | None = None,
+        custom_config_dir: bool = False,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._lock = threading.RLock()
@@ -972,6 +985,11 @@ class ChannelUpdater:
         self._http_open = http_open
         self._ssl_context = ssl_context
         self._authenticode_inspector = authenticode_inspector
+        self._install_allowed = install_allowed
+        self._confirm_install = confirm_install or confirm_native_install
+        self._install_launcher = install_launcher or self._default_install_launcher
+        self._on_request_close = on_request_close
+        self._custom_config_dir = custom_config_dir
         self._clock = clock
         self._cancel_event = threading.Event()
         self._candidate: UpdateCandidate | None = None
@@ -993,8 +1011,22 @@ class ChannelUpdater:
             "dismissed": False,
             "ready_for_install": False,
             "publisher_status": "",
-            "install_supported": False,
+            "install_supported": bool(install_allowed),
         }
+
+    def _default_install_launcher(
+        self,
+        installer_path: Path,
+        target_version: str,
+        previous_version: str,
+    ) -> None:
+        launch_installer_after_exit(
+            installer_path,
+            config_dir=self._config_dir,
+            target_version=target_version,
+            previous_version=previous_version,
+            custom_config_dir=self._custom_config_dir,
+        )
 
     def _is_snoozed(self, version: str) -> bool:
         if not version or self._persisted.snoozed_version != version:
@@ -1020,7 +1052,7 @@ class ChannelUpdater:
         self, *, background: bool = False, allow_stable_graduation: bool = False
     ) -> dict[str, object]:
         with self._lock:
-            if self._state["state"] in {"checking", "downloading"}:
+            if self._state["state"] in {"checking", "downloading", "installing"}:
                 return self.status()
             self._cancel_event.clear()
             self._set(
@@ -1198,8 +1230,106 @@ class ChannelUpdater:
                 error="",
                 ready_for_install=True,
                 publisher_status=verdict.status.value,
-                install_supported=False,
+                install_supported=bool(self._install_allowed),
             )
+
+    def install(self) -> dict[str, object]:
+        with self._lock:
+            if (
+                self._state["state"] != "downloaded"
+                or self._downloaded_path is None
+                or self._candidate is None
+            ):
+                return self.status()
+            if not self._install_allowed:
+                self._set(
+                    error=(
+                        "Автоматическая установка доступна только в установленной "
+                        "Windows-версии Chimera."
+                    ),
+                )
+                return self.status()
+            if is_install_in_progress(
+                self._config_dir,
+                custom_config_dir=self._custom_config_dir,
+            ):
+                self._set(error="Установка обновления уже выполняется в другом процессе.")
+                return self.status()
+            candidate = self._candidate
+            installer_path = self._downloaded_path
+            target_version = candidate.release.version.canonical
+            self._set(state="installing", error="")
+
+        try:
+            confirmed = self._confirm_install(target_version)
+        except Exception:
+            log.warning("Install confirmation dialog failed (%s)", self._channel.value)
+            confirmed = False
+        if not confirmed:
+            self._set(state="downloaded", ready_for_install=True, error="")
+            return self.status()
+
+        try:
+            verify_staged_installer_for_install(
+                installer_path=installer_path,
+                candidate=candidate,
+                current_version=self._current_version,
+                config_dir=self._config_dir,
+                policy=self._policy,
+                authenticode_inspector=self._authenticode_inspector,
+            )
+        except (UpdateTrustError, OSError) as exc:
+            log.warning(
+                "Pre-launch installer verification failed (%s, %s)",
+                self._channel.value,
+                type(exc).__name__,
+            )
+            with suppress(OSError):
+                installer_path.unlink(missing_ok=True)
+            with self._lock:
+                self._downloaded_path = None
+                self._set(
+                    state="error",
+                    downloaded=0,
+                    percent=0,
+                    error=_safe_error_message(exc),
+                    ready_for_install=False,
+                    publisher_status="",
+                )
+            return self.status()
+
+        if is_install_in_progress(
+            self._config_dir,
+            custom_config_dir=self._custom_config_dir,
+        ):
+            self._set(
+                state="downloaded",
+                ready_for_install=True,
+                error="Установка обновления уже выполняется в другом процессе.",
+            )
+            return self.status()
+
+        try:
+            self._install_launcher(installer_path, target_version, self._current_version)
+        except Exception as exc:
+            log.warning(
+                "Could not start update installer handoff (%s, %s)",
+                self._channel.value,
+                type(exc).__name__,
+            )
+            self._set(
+                state="error",
+                error=_safe_error_message(exc),
+                ready_for_install=False,
+            )
+            return self.status()
+
+        log.info("Update installer handoff started (%s, %s)", self._channel.value, target_version)
+        if self._on_request_close is not None:
+            timer = threading.Timer(0.3, self._on_request_close)
+            timer.daemon = True
+            timer.start()
+        return self.status()
 
     def dismiss_notice(self) -> dict[str, object]:
         with self._lock:
@@ -1216,7 +1346,7 @@ class ChannelUpdater:
 
 
 class DesktopUpdateManager:
-    """Управляет каналами обновлений Windows-клиента без запуска установщика."""
+    """Управляет каналами обновлений Windows-клиента и безопасным перезапуском."""
 
     def __init__(
         self,
@@ -1227,6 +1357,11 @@ class DesktopUpdateManager:
         http_open: HttpOpenCallable | None = None,
         ssl_context: ssl.SSLContext | None = None,
         authenticode_inspector: AuthenticodeInspector | None = None,
+        install_allowed: bool = False,
+        confirm_install: InstallConfirmCallback | None = None,
+        install_launcher: InstallLauncherCallback | None = None,
+        on_request_close: Callable[[], None] | None = None,
+        custom_config_dir: bool = False,
         clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._config_dir = config_dir
@@ -1234,6 +1369,7 @@ class DesktopUpdateManager:
         self._policy = trust_policy if trust_policy is not None else load_bundled_trust_policy()
         self._default_channel = default_channel_for_version(current_version)
         self._meta_lock = threading.RLock()
+        self._install_lock = threading.RLock()
         self._meta = _load_persisted_meta(config_dir)
         self._updaters: dict[UpdateChannel, ChannelUpdater] = {
             channel: ChannelUpdater(
@@ -1246,6 +1382,11 @@ class DesktopUpdateManager:
                 http_open=http_open,
                 ssl_context=ssl_context,
                 authenticode_inspector=authenticode_inspector,
+                install_allowed=install_allowed,
+                confirm_install=confirm_install,
+                install_launcher=install_launcher,
+                on_request_close=on_request_close,
+                custom_config_dir=custom_config_dir,
                 clock=clock,
             )
             for channel in (UpdateChannel.STABLE, UpdateChannel.PREVIEW)
@@ -1275,23 +1416,44 @@ class DesktopUpdateManager:
     def get_channels(self) -> dict[str, dict[str, object]]:
         return {channel.value: updater.status() for channel, updater in self._updaters.items()}
 
+    def _is_any_installing(self) -> bool:
+        return any(updater.status()["state"] == "installing" for updater in self._updaters.values())
+
     def check(self, channel: str = "", *, background: bool = False) -> dict[str, object]:
         resolved = self._resolve_channel(channel)
-        allow_graduation = (
-            background
-            and resolved is UpdateChannel.PREVIEW
-            and self._default_channel is UpdateChannel.PREVIEW
-        )
-        return self._updaters[resolved].check(
-            background=background,
-            allow_stable_graduation=allow_graduation,
-        )
+        with self._install_lock:
+            if self._is_any_installing():
+                return self._updaters[resolved].status()
+            allow_graduation = (
+                background
+                and resolved is UpdateChannel.PREVIEW
+                and self._default_channel is UpdateChannel.PREVIEW
+            )
+            return self._updaters[resolved].check(
+                background=background,
+                allow_stable_graduation=allow_graduation,
+            )
 
     def schedule_startup_check(self) -> dict[str, object]:
         return self.check("", background=True)
 
     def download(self, channel: str = "") -> dict[str, object]:
-        return self._updaters[self._resolve_channel(channel)].download()
+        resolved = self._resolve_channel(channel)
+        with self._install_lock:
+            if self._is_any_installing():
+                return self._updaters[resolved].status()
+            return self._updaters[resolved].download()
+
+    def install(self, channel: str = "") -> dict[str, object]:
+        resolved = self._resolve_channel(channel)
+        if not self._install_lock.acquire(blocking=False):
+            return self._updaters[resolved].status()
+        try:
+            if self._is_any_installing():
+                return self._updaters[resolved].status()
+            return self._updaters[resolved].install()
+        finally:
+            self._install_lock.release()
 
     def dismiss_notice(self, channel: str = "") -> dict[str, object]:
         return self._updaters[self._resolve_channel(channel)].dismiss_notice()

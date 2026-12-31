@@ -537,3 +537,9 @@ class ModeChooserApi:
             resolved = channel if channel in {"stable", "preview"} else "stable"
             return disabled_update_status(resolved, app_version())
         return self._update_manager.dismiss_notice(channel)
+
+    def install_update(self, channel: str = "") -> dict[str, object]:
+        if self._update_manager is None:
+            resolved = channel if channel in {"stable", "preview"} else "stable"
+            return disabled_update_status(resolved, app_version())
+        return self._update_manager.install(channel)

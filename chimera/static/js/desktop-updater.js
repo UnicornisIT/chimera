@@ -13,10 +13,11 @@
     available: 'Доступно обновление',
     downloading: 'Скачивание…',
     downloaded: 'Проверено',
+    installing: 'Установка…',
     error: 'Ошибка',
   };
 
-  const ACTIVE_STATES = new Set(['checking', 'downloading']);
+  const ACTIVE_STATES = new Set(['checking', 'downloading', 'installing']);
   const POLL_DELAY_MS = 750;
   const MAX_IDLE_POLLS = 24;
 
@@ -83,7 +84,11 @@
         return `Скачивание версии ${next}: ${percent}% (${done} из ${total} МБ).`;
       }
       case 'downloaded':
-        return `Версия ${next} загружена и прошла проверку подлинности. Автоматическая установка будет доступна на следующем этапе.`;
+        return value.install_supported
+          ? `Версия ${next} загружена и проверена. Нажмите «Перезапустить и установить», чтобы применить обновление.`
+          : `Версия ${next} загружена и прошла проверку подлинности. Установка доступна в установленной Windows-версии приложения.`;
+      case 'installing':
+        return 'Подтвердите установку обновления. После подтверждения приложение закроется и перезапустится.';
       case 'error':
         return value.error || 'Не удалось проверить или загрузить обновление. Повторите попытку позже.';
       default:
@@ -195,6 +200,9 @@
     if (browserPanel) browserPanel.hidden = true;
 
     let anyBusy = false;
+    const anyInstalling = ['stable', 'preview'].some(
+      (key) => channels[key] && channels[key].state === 'installing'
+    );
     for (const name of ['stable', 'preview']) {
       const value = channels[name];
       const card = root.querySelector(`[data-update-card="${name}"]`);
@@ -236,23 +244,34 @@
 
       const checkBtn = card.querySelector('[data-check-update]');
       if (checkBtn) {
-        checkBtn.disabled = busy || value.state === 'disabled';
+        checkBtn.disabled = busy || anyInstalling || value.state === 'disabled';
       }
 
       const downloadBtn = card.querySelector('[data-download-update]');
       if (downloadBtn) {
-        const canDownload = value.state === 'available';
-        downloadBtn.hidden = !canDownload && value.state !== 'downloading';
+        const canDownload = value.state === 'available' && !anyInstalling;
+        downloadBtn.hidden = value.state !== 'available' && value.state !== 'downloading';
         downloadBtn.disabled = !canDownload;
         downloadBtn.textContent =
           value.state === 'downloading' ? 'Скачивание…' : 'Скачать обновление';
+      }
+
+      const installBtn = card.querySelector('[data-install-update]');
+      if (installBtn) {
+        const showInstall =
+          (value.state === 'downloaded' && Boolean(value.install_supported)) ||
+          value.state === 'installing';
+        installBtn.hidden = !showInstall;
+        installBtn.disabled = anyInstalling || value.state !== 'downloaded';
+        installBtn.textContent =
+          value.state === 'installing' ? 'Установка…' : 'Перезапустить и установить';
       }
 
       const dismissBtn = card.querySelector('[data-dismiss-update]');
       if (dismissBtn) {
         const showDismiss = value.state === 'available' && !value.dismissed;
         dismissBtn.hidden = !showDismiss;
-        dismissBtn.disabled = busy;
+        dismissBtn.disabled = busy || anyInstalling;
       }
     }
     return anyBusy;
@@ -260,7 +279,7 @@
 
   function pickNoticeChannel(channels) {
     const entries = [channels.stable, channels.preview].filter(Boolean);
-    for (const st of ['downloading', 'downloaded']) {
+    for (const st of ['installing', 'downloading', 'downloaded']) {
       const found = entries.find((item) => item.state === st && noticeKey(item) !== closedNoticeKey);
       if (found) return found;
     }
@@ -338,6 +357,8 @@
     if (title) {
       if (selected.state === 'downloaded') {
         title.textContent = `Обновление ${selected.version} проверено`;
+      } else if (selected.state === 'installing') {
+        title.textContent = `Установка обновления ${selected.version}`;
       } else if (selected.state === 'error') {
         title.textContent = 'Не удалось загрузить обновление';
       } else {
@@ -359,7 +380,23 @@
     }
     if (downloadBtn) {
       if (selected.state === 'downloaded') {
-        downloadBtn.hidden = true;
+        if (selected.install_supported) {
+          downloadBtn.hidden = false;
+          downloadBtn.disabled = false;
+          downloadBtn.textContent = 'Перезапустить и установить';
+          downloadBtn.onclick = () => {
+            closedNoticeKey = '';
+            noticeActiveChannel = channel;
+            invoke(channel, 'install_update');
+          };
+        } else {
+          downloadBtn.hidden = true;
+          downloadBtn.onclick = null;
+        }
+      } else if (selected.state === 'installing') {
+        downloadBtn.hidden = false;
+        downloadBtn.disabled = true;
+        downloadBtn.textContent = 'Установка…';
         downloadBtn.onclick = null;
       } else if (selected.state === 'error') {
         downloadBtn.hidden = false;
@@ -384,7 +421,7 @@
     }
     if (dismissBtn) {
       const isClosable = selected.state === 'downloaded' || selected.state === 'error';
-      dismissBtn.hidden = selected.state === 'downloading';
+      dismissBtn.hidden = selected.state === 'downloading' || selected.state === 'installing';
       dismissBtn.textContent = isClosable ? 'Закрыть' : 'Напомнить позже';
       dismissBtn.onclick = () => {
         if (isClosable) {
@@ -450,12 +487,16 @@
       if (!card) continue;
       const checkBtn = card.querySelector('[data-check-update]');
       const downloadBtn = card.querySelector('[data-download-update]');
+      const installBtn = card.querySelector('[data-install-update]');
       const dismissBtn = card.querySelector('[data-dismiss-update]');
       if (checkBtn) {
         checkBtn.addEventListener('click', () => invoke(name, 'check_for_update'));
       }
       if (downloadBtn) {
         downloadBtn.addEventListener('click', () => invoke(name, 'download_update'));
+      }
+      if (installBtn) {
+        installBtn.addEventListener('click', () => invoke(name, 'install_update'));
       }
       if (dismissBtn) {
         dismissBtn.addEventListener('click', () => invoke(name, 'dismiss_update_notice'));

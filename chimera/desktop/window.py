@@ -43,7 +43,14 @@ from chimera.desktop.runtime import (
     is_webview2_available,
     read_build_metadata,
     show_native_error,
+    show_native_info,
     verify_bundled_resources,
+)
+from chimera.desktop.update_install import (
+    InstallOutcome,
+    consume_install_result,
+    is_install_in_progress,
+    launch_installer_after_exit,
 )
 from chimera.desktop.updater import (
     STARTUP_CHECK_DELAY_SECONDS,
@@ -277,6 +284,7 @@ def _run_webview(
     *,
     force_chooser: bool,
     skip_update: bool = False,
+    custom_config_dir: bool = False,
 ) -> int:
     if sys.platform == "win32" and not is_webview2_available():
         message = (
@@ -323,10 +331,40 @@ def _run_webview(
     except Exception:
         log.warning("Bundled update trust policy is invalid; using fail-closed unconfigured mode")
         trust_policy = None
+    relaunch_args: list[str] = ["--skip-update"]
+    if custom_config_dir:
+        relaunch_args.extend(["--config-dir", str(config_dir)])
+    if data_dir is not None:
+        relaunch_args.extend(["--data-dir", str(data_dir)])
+
+    def request_close() -> None:
+        if window_holder:
+            with suppress(Exception):
+                window_holder[0].destroy()
+
+    def launch_update_installer(
+        installer_path: Path,
+        target_version: str,
+        previous_version: str,
+    ) -> None:
+        launch_installer_after_exit(
+            installer_path,
+            config_dir=config_dir,
+            target_version=target_version,
+            previous_version=previous_version,
+            relaunch_args=relaunch_args,
+            custom_config_dir=custom_config_dir,
+        )
+
+    install_allowed = bool(getattr(sys, "frozen", False) and sys.platform == "win32")
     update_manager = DesktopUpdateManager(
         config_dir=config_dir,
         current_version=app_version(),
         trust_policy=trust_policy,
+        install_allowed=install_allowed,
+        install_launcher=launch_update_installer,
+        on_request_close=request_close,
+        custom_config_dir=custom_config_dir,
     )
     update_manager.cleanup_stale_downloads()
 
@@ -501,6 +539,15 @@ def run_desktop_client(argv: list[str] | None = None) -> int:
     custom_config_dir = args.config_dir is not None or bool(
         os.environ.get("CHIMERA_CLIENT_CONFIG_DIR")
     )
+    if is_install_in_progress(config_dir, custom_config_dir=custom_config_dir):
+        log.info("Update installation is currently in progress; startup postponed")
+        show_native_info(
+            "Обновление Chimera",
+            "Выполняется установка обновления Chimera. Дождитесь автоматического перезапуска.",
+        )
+        close_desktop_logging()
+        return 0
+
     guard = SingleInstanceGuard(
         config_dir,
         custom_config_dir=custom_config_dir,
@@ -513,6 +560,19 @@ def run_desktop_client(argv: list[str] | None = None) -> int:
         return 0
 
     try:
+        install_result = consume_install_result(config_dir, current_version=app_version())
+        if install_result is not None:
+            log.info(
+                "Previous update install result: status=%s exit_code=%s target=%s current=%s",
+                install_result.status.value,
+                install_result.exit_code,
+                install_result.target_version,
+                install_result.current_version,
+            )
+            if install_result.status is InstallOutcome.UAC_CANCELLED:
+                show_native_info(install_result.title, install_result.message)
+            elif install_result.is_error:
+                show_native_error(install_result.title, install_result.message)
         log.info("Starting Chimera desktop client (prototype=%s)", bool(args.prototype))
         if args.prototype:
             controller = DesktopController(config_dir=config_dir, data_dir=args.data_dir)
@@ -522,6 +582,7 @@ def run_desktop_client(argv: list[str] | None = None) -> int:
             args.data_dir,
             force_chooser=args.choose_mode,
             skip_update=args.skip_update,
+            custom_config_dir=custom_config_dir,
         )
     finally:
         guard.release()
