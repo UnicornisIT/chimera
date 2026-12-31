@@ -166,6 +166,8 @@ def instance_names(config_dir: Path, *, custom_config_dir: bool) -> tuple[str, s
 
 
 def _windows_kernel32() -> Any:
+    if sys.platform != "win32":
+        raise RuntimeError("Win32 kernel32 is only available on Windows")
     import ctypes
     from ctypes import wintypes
 
@@ -266,6 +268,8 @@ class SingleInstanceGuard:
         return self._acquire_posix()
 
     def _acquire_windows(self) -> bool:
+        if sys.platform != "win32":
+            return False
         import ctypes
 
         kernel32 = _windows_kernel32()
