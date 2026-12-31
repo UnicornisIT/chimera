@@ -6,8 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing tag to build (reuse only a draft when publishing)
-        required: true
+        description: Existing tag to build and publish (leave empty in dry_run to test current branch)
+        required: false
+        default: ""
         type: string
       dry_run:
         description: Build, verify and upload workflow artifacts without publishing a GitHub Release
@@ -32,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          ref: ${{ github.event_name == 'push' && format('refs/tags/{0}', github.ref_name) || (inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || github.ref) }}
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
@@ -43,27 +44,46 @@ jobs:
         with:
           node-version: "22"
       - name: Show and verify build metadata
+        id: meta
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
           $commit = (git rev-parse HEAD).Trim()
-          $tagCommit = (git rev-list -n 1 $env:RELEASE_TAG).Trim()
+          $isTagBuild = ($env:EVENT_NAME -eq 'push' -or $env:INPUT_TAG -ne '')
+          if (-not $isTagBuild -and $env:DRY_RUN -ne 'true') {
+            throw 'release_tag is required when dry_run is false'
+          }
+          $effectiveTag = if ($isTagBuild) {
+            if ($env:INPUT_TAG) { $env:INPUT_TAG } else { $env:REF_NAME }
+          } else {
+            "v$version"
+          }
+          "effective_tag=$effectiveTag" >> $env:GITHUB_OUTPUT
           $head = (python -c "from desktop.release_tools import migration_head; print(migration_head())").Trim()
-          Write-Host "Release tag: $env:RELEASE_TAG"
+          Write-Host "Release tag: $effectiveTag"
           Write-Host "VERSION: $version"
           Write-Host "Git commit: $commit"
-          Write-Host "Tag commit: $tagCommit"
           Write-Host "Alembic migration head: $head"
-          if ($commit -cne $tagCommit) { throw 'Checked-out commit does not match the release tag' }
-          if ('${{ github.event_name }}' -eq 'push' -and $commit -cne '${{ github.sha }}') {
-            throw 'Tag push commit does not match github.sha'
+          if ($isTagBuild) {
+            $tagCommit = (git rev-list -n 1 $effectiveTag).Trim()
+            Write-Host "Tag commit: $tagCommit"
+            if ($commit -cne $tagCommit) { throw 'Checked-out commit does not match the release tag' }
+            if ($env:EVENT_NAME -eq 'push' -and $commit -cne $env:EXPECTED_SHA) {
+              throw 'Tag push commit does not match github.sha'
+            }
+          } else {
+            Write-Host "Dry-run on branch ref; synthetic tag: $effectiveTag"
           }
       - name: Validate release tag against VERSION and channel
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.effective_tag }}
         run: python desktop/release_tools.py --check-tag $env:RELEASE_TAG --allow-prerelease
       - name: Install locked desktop and CI dependencies
         shell: pwsh
@@ -274,7 +294,7 @@ jobs:
         shell: pwsh
         env:
           PYTHONUTF8: "1"
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.effective_tag }}
           ED25519_KEY_PATH: ${{ steps.signing.outputs.ed25519_key_path }}
           ED25519_KEY_ID: ${{ steps.signing.outputs.ed25519_key_id }}
           HAS_SIGNING: ${{ steps.signing.outputs.has_signing }}
@@ -312,7 +332,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.effective_tag }}
           GH_REPO: UnicornisIT/chimera
         run: |
           $ErrorActionPreference = 'Stop'

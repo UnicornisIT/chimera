@@ -482,8 +482,10 @@ def test_windows_release_workflow_static_contract() -> None:
     triggers = parsed.get("on", parsed.get(True))
     assert "push" in triggers and triggers["push"]["tags"] == ["v*.*.*"]
     dispatch_inputs = triggers["workflow_dispatch"]["inputs"]
-    assert dispatch_inputs["release_tag"]["required"] is True
+    assert dispatch_inputs["release_tag"]["required"] is False
+    assert dispatch_inputs["release_tag"]["default"] == ""
     assert dispatch_inputs["dry_run"]["default"] is True
+    assert "release_tag is required when dry_run is false" in raw
 
     job = parsed["jobs"]["build-release"]
     steps = job["steps"]
