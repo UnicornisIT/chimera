@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Выбор режима работы · Chimera</title>
+  <link rel="stylesheet" href="setup.css">
+  <script src="setup.js" defer></script>
+</head>
+<body>
+  <main class="setup-shell">
+    <header class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <img src="assets/chimera-head.png" alt="" width="24" height="24" data-brand-icon>
+      </span>
+      <span class="brand-copy">
+        <strong>Chimera</strong>
+        <small id="version-label">Рабочее место куратора</small>
+      </span>
+    </header>
+
+    <section id="mode-view" class="view" aria-labelledby="mode-title">
+      <div class="view-heading">
+        <p class="eyebrow" id="mode-eyebrow">Первый запуск</p>
+        <h1 id="mode-title">Выбор режима работы</h1>
+        <p>Выберите, как будет работать приложение. Настройку всегда можно изменить в профиле без потери локальных данных.</p>
+      </div>
+
+      <form id="mode-form" novalidate>
+        <fieldset class="mode-grid" aria-label="Режим работы">
+          <legend class="sr-only">Режим работы</legend>
+
+          <label class="mode-card" for="mode-local">
+            <input id="mode-local" type="radio" name="mode" value="local" checked>
+            <span class="mode-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
+            </span>
+            <span class="mode-text">
+              <strong>Локальная база SQLite</strong>
+              <small>Работать на этом компьютере. Настройка сервера не требуется.</small>
+            </span>
+            <span class="mode-check" aria-hidden="true">&#10003;</span>
+          </label>
+
+          <label class="mode-card" for="mode-server">
+            <input id="mode-server" type="radio" name="mode" value="server">
+            <span class="mode-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 6.5h16v11H4zM8 20h8M12 17.5V20"/></svg>
+            </span>
+            <span class="mode-text">
+              <strong>Подключиться к серверу Chimera</strong>
+              <small>Работа с общей базой организации через защищённый HTTPS-сервер.</small>
+            </span>
+            <span class="mode-check" aria-hidden="true">&#10003;</span>
+          </label>
+        </fieldset>
+
+        <div id="server-fields" class="fields-panel" hidden>
+          <label for="server-url">Адрес сервера Chimera (HTTPS)</label>
+          <input
+            id="server-url"
+            name="server_url"
+            type="url"
+            spellcheck="false"
+            autocomplete="url"
+            placeholder="https://chimera.example.ru"
+          >
+          <p class="field-hint">
+            <span class="secure-dot" aria-hidden="true"></span>
+            Используется только проверенный HTTPS-адрес веб-сервера Chimera. Прямое подключение к PostgreSQL не требуется и не используется.
+          </p>
+        </div>
+
+        <label class="remember-row" for="remember-choice">
+          <input id="remember-choice" name="remember" type="checkbox" checked>
+          <span>
+            <strong>Запомнить мой выбор</strong>
+            <small>При следующем запуске сразу откроется выбранный режим. Позже режим можно сменить в настройках без переустановки.</small>
+          </span>
+        </label>
+
+        <div class="form-error" id="mode-error" role="alert" hidden></div>
+
+        <footer class="actions">
+          <button type="button" class="button ghost" id="mode-cancel" hidden>Отмена</button>
+          <button type="submit" class="button primary" id="mode-submit">Продолжить</button>
+        </footer>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

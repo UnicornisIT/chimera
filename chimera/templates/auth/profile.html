@@ -18,6 +18,16 @@
     </div>
     <noscript><p>Для выбора темы включите JavaScript. Сейчас используется системная тема.</p></noscript>
 </section>
+<section class="panel" aria-labelledby="desktop-mode-title" data-desktop-mode-panel hidden>
+    <h2 id="desktop-mode-title">Режим работы</h2>
+    <p>Текущий режим: <strong data-desktop-mode-label>Локальная база SQLite</strong></p>
+    <p class="muted small" data-desktop-server-row hidden>Сервер: <span data-desktop-server-url></span></p>
+    <p class="muted small">Смена режима не удаляет и не переносит локальные данные.</p>
+    <div class="form-actions">
+        <button type="button" class="btn btn-secondary" data-change-desktop-mode>Изменить режим работы</button>
+    </div>
+    <p class="muted small" data-desktop-mode-status role="status"></p>
+</section>
 <section class="panel">
     <h2>Организации и роли</h2>
     {% if user.is_superadmin %}<p><span class="badge badge-info">Системный администратор</span> — доступ администратора во всех организациях.</p>{% endif %}
