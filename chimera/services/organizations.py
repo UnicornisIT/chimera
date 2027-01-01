@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from chimera.core import audit
 from chimera.core.context import FieldErrors, NotFound, ServiceContext, ServiceError
+from chimera.core.db import is_unique_violation
 from chimera.core.permissions import Permission, SystemPermission
 from chimera.core.terms import OrgType, StudentTerm
 from chimera.core.validation import clean_text, optional_text
@@ -209,8 +211,16 @@ def _validate_division(
 def create_division(ctx: ServiceContext, data: DivisionData) -> Division:
     ctx.require(Permission.ORG_MANAGE)
     division = Division(**_validate_division(ctx, data))
-    ctx.session.add(division)
-    ctx.session.flush()
+    try:
+        with ctx.session.begin_nested():
+            ctx.session.add(division)
+            ctx.session.flush()
+    except IntegrityError as exc:
+        if is_unique_violation(exc):
+            raise FieldErrors(
+                {"name": "Подразделение с таким названием уже есть на этом уровне."}
+            ) from None
+        raise
     audit.record(ctx, "division.created", entity=division, after=audit.snapshot(division))
     return division
 
@@ -222,7 +232,15 @@ def update_division(ctx: ServiceContext, division_id: int, data: DivisionData) -
     before = audit.snapshot(division)
     for key, value in values.items():
         setattr(division, key, value)
-    ctx.session.flush()
+    try:
+        with ctx.session.begin_nested():
+            ctx.session.flush()
+    except IntegrityError as exc:
+        if is_unique_violation(exc):
+            raise FieldErrors(
+                {"name": "Подразделение с таким названием уже есть на этом уровне."}
+            ) from None
+        raise
     audit.record(
         ctx, "division.updated", entity=division, before=before, after=audit.snapshot(division)
     )

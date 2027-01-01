@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import Select, or_, select
+from sqlalchemy import CursorResult, Select, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from chimera.core import audit
@@ -16,7 +17,7 @@ from chimera.core.context import (
     ServiceContext,
     ServiceError,
 )
-from chimera.core.db import utcnow
+from chimera.core.db import is_unique_violation, utcnow
 from chimera.core.permissions import Permission, Role
 from chimera.core.security import hash_password, password_problems
 from chimera.core.tenancy import unscoped
@@ -157,8 +158,14 @@ def create_member(ctx: ServiceContext, data: NewUserData) -> Membership:
             password_hash=hash_password(data.password),
             must_change_password=True,
         )
-        ctx.session.add(user)
-        ctx.session.flush()
+        try:
+            with ctx.session.begin_nested():
+                ctx.session.add(user)
+                ctx.session.flush()
+        except IntegrityError as exc:
+            if is_unique_violation(exc):
+                raise FieldErrors({"username": "Такой логин уже занят."}) from None
+            raise
         audit.record(ctx, "user.created", entity=user, after=audit.snapshot(user))
     elif ctx.session.scalar(select(Membership.id).where(Membership.user_id == user.id)) is not None:
         raise FieldErrors({"username": "Пользователь уже состоит в этой организации."})
@@ -169,8 +176,16 @@ def create_member(ctx: ServiceContext, data: NewUserData) -> Membership:
         role=role,
         division_id=_division_for(ctx, role, data.division_id),
     )
-    ctx.session.add(membership)
-    ctx.session.flush()
+    try:
+        with ctx.session.begin_nested():
+            ctx.session.add(membership)
+            ctx.session.flush()
+    except IntegrityError as exc:
+        if is_unique_violation(exc):
+            raise FieldErrors(
+                {"username": "Пользователь уже состоит в этой организации."}
+            ) from None
+        raise
     audit.record(ctx, "membership.created", entity=membership, after=audit.snapshot(membership))
     return membership
 
@@ -281,26 +296,52 @@ def _get_pending_request(ctx: ServiceContext, request_id: int) -> AccessRequest:
     return request
 
 
+def _transition_pending_request(
+    ctx: ServiceContext, request: AccessRequest, new_status: AccessRequestStatus
+) -> None:
+    decided_at = utcnow()
+    result = cast(
+        CursorResult[Any],
+        ctx.session.execute(
+            update(AccessRequest)
+            .where(
+                AccessRequest.id == request.id,
+                AccessRequest.status == AccessRequestStatus.PENDING,
+            )
+            .values(status=new_status, decided_by_id=ctx.user_id, decided_at=decided_at)
+        ),
+    )
+    if result.rowcount != 1:
+        raise ServiceError("Заявка уже рассмотрена.")
+    request.status = new_status
+    request.decided_by_id = ctx.user_id
+    request.decided_at = decided_at
+
+
 def approve_request(
     ctx: ServiceContext, request_id: int, role: str, division_id: int | None = None
 ) -> Membership:
     request = _get_pending_request(ctx, request_id)
     parsed_role = _parse_role(role)
+    _transition_pending_request(ctx, request, AccessRequestStatus.APPROVED)
     user = request.user
     user_before = audit.snapshot(user)
     if user.status in {UserStatus.PENDING, UserStatus.REJECTED}:
         user.status = UserStatus.ACTIVE
-    request.status = AccessRequestStatus.APPROVED
-    request.decided_by_id = ctx.user_id
-    request.decided_at = utcnow()
     membership = Membership(
         user_id=user.id,
         organization_id=ctx.require_organization(),
         role=parsed_role,
         division_id=_division_for(ctx, parsed_role, division_id),
     )
-    ctx.session.add(membership)
-    ctx.session.flush()
+    try:
+        with ctx.session.begin_nested():
+            ctx.session.add(membership)
+            ctx.session.flush()
+    except IntegrityError as exc:
+        if is_unique_violation(exc):
+            raise ServiceError("Пользователь уже состоит в этой организации.") from None
+        raise
     audit.record(ctx, "request.approved", entity=request, message=f"Роль: {parsed_role.value}")
     audit.record(ctx, "user.updated", entity=user, before=user_before, after=audit.snapshot(user))
     audit.record(ctx, "membership.created", entity=membership, after=audit.snapshot(membership))
@@ -309,9 +350,7 @@ def approve_request(
 
 def reject_request(ctx: ServiceContext, request_id: int) -> AccessRequest:
     request = _get_pending_request(ctx, request_id)
-    request.status = AccessRequestStatus.REJECTED
-    request.decided_by_id = ctx.user_id
-    request.decided_at = utcnow()
+    _transition_pending_request(ctx, request, AccessRequestStatus.REJECTED)
     user = request.user
     other_open = ctx.session.scalar(
         unscoped(
