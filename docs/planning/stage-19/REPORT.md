@@ -47,12 +47,13 @@ Push и merge в `main` не выполнялись.
 | `git -C ..\manticore status --short` | **PASS** | чисто (`MANTICORE_STAT=0`) |
 | `.venv\Scripts\pytest.exe -q` (в песочнице) | **PASS** (кроме 7 NTFS-тестов песочницы) | 527 passed, 8 skipped (3 PostgreSQL 16 + 5 Windows junction), 7 failed только в NTFS/junction/ACL тестах (`test_dev_test_env.py` — 4, `test_local_profile.py` — 3) |
 | Отдельный прогон 7 NTFS/ACL тестов вне песочницы (`tests/test_dev_test_env.py`, `tests/test_local_profile.py`) | **PASS** | 7 passed, 44 deselected in 27.03s |
+| `.venv\Scripts\pytest.exe --chimera-postgres -q` (локальный PostgreSQL 16.16) | **PASS** | 541 passed, 1 skipped (`CHIMERA_STAGE02_TEST_POSTGRES=1`) in 676.34s |
+| `CHIMERA_STAGE02_TEST_POSTGRES=1 .venv\Scripts\pytest.exe -q tests/test_dev_test_env.py` (локальный PostgreSQL 16.16) | **PASS** | 11 passed in 49.17s; порты `55432`/`55439` свободны, `.chimera-test-envs` отсутствует |
 
-Итого по всем выполненным локальным тестам: **534 passed, 0 failed, 8 skipped**.
+Итого по всем выполненным локальным тестам: SQLite — **534 passed, 0 failed, 8 skipped**; локальный PostgreSQL 16.16 — **541 passed, 0 failed, 1 skipped** + **11 passed, 0 failed** (`test_dev_test_env.py`, все **542** уникальных теста зелёные).
 
 ## Невыполненные проверки (NOT TESTED)
 
-- **NOT TESTED:** Прогон `pytest --chimera-postgres` на живом PostgreSQL 16 (локального PostgreSQL 16 в этой среде нет; покрывается Ubuntu CI после открытия PR).
 - **NOT TESTED:** Развёртывание и живой E2E-тест Keycloak / HTTPS / OIDC callback / Windows WebView2 Remote (выходят за пределы Этапа 19; запланированы на Этапы 20–23 после утверждения ADR-0002).
 - **NOT TESTED:** Регрессионный прогон `pytest` в репозитории `manticore` (код Manticore на Этапе 19 не изменялся; полный регрессионный прогон потребуется на Этапе 22).
 
