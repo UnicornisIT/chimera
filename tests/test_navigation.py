@@ -18,7 +18,7 @@ MANAGEMENT = (
     "/admin/audit",
     "/admin/act-as",
 )
-SYSTEM = ("/admin/organizations/new", "/admin/backups")
+SYSTEM = ("/admin/organizations/new", "/admin/backups", "/admin/diagnostics")
 
 
 def sidebar(client: FlaskClient, path: str = "/") -> str:

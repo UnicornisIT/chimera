@@ -5,6 +5,19 @@
     <p class="error-code">{{ code }}</p>
     <h1>{{ title }}</h1>
     {% if message %}<p>{{ message }}</p>{% endif %}
-    <p><a class="btn" href="{{ url_for('main.dashboard') }}">На главную</a></p>
+    <div class="error-actions">
+        {% if code == 401 %}
+        <a class="btn" href="{{ url_for('auth.login') }}">Войти снова</a>
+        <a class="btn btn-secondary" href="{{ url_for('main.dashboard') }}">На главную</a>
+        {% else %}
+        <a class="btn" href="{{ url_for('main.dashboard') }}">На главную</a>
+        {% if code == 408 or code >= 500 %}
+        <a class="btn btn-secondary" href="{{ request.path }}">Повторить</a>
+        {% endif %}
+        {% endif %}
+        {% if current_user is not none and ctx is not none and ctx.can_system(SP.DIAGNOSTICS_VIEW) %}
+        <a class="btn btn-secondary" href="{{ url_for('admin.diagnostics') }}">Открыть диагностику</a>
+        {% endif %}
+    </div>
 </div>
 {% endblock %}

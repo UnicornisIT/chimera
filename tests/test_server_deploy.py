@@ -343,6 +343,8 @@ def test_all_admin_routes_require_auth_and_permissions(app: Flask, world: World)
     org_admin = app.test_client()
     login(org_admin, world.college.users[Role.ADMIN].username)
     assert org_admin.get("/admin/backups").status_code == 403
+    assert org_admin.get("/admin/diagnostics").status_code == 403
+    assert org_admin.get("/admin/diagnostics/export").status_code == 403
     assert org_admin.get("/admin/organizations/new").status_code == 403
 
 

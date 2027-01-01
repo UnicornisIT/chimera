@@ -5,13 +5,23 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from flask import current_app, flash, redirect, render_template, request, send_file, url_for
+from flask import (
+    Response,
+    current_app,
+    flash,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    url_for,
+)
 
 from chimera.core.context import ServiceError
 from chimera.core.migrations import schema_state
 from chimera.core.permissions import Permission, SystemPermission
 from chimera.services import audit_log
 from chimera.services import backup as backup_service
+from chimera.services import diagnostics as diagnostics_service
 from chimera.web.admin import bp
 from chimera.web.context import (
     ctx,
@@ -128,3 +138,53 @@ def backup_delete(name: str) -> Any:
     db().commit()
     flash("Резервная копия удалена.", "success")
     return redirect(url_for("admin.backups"))
+
+
+@bp.get("/diagnostics")
+@system_required(SystemPermission.DIAGNOSTICS_VIEW)
+def diagnostics() -> Any:
+    settings = current_app.extensions["chimera.settings"]
+    buffer = current_app.extensions["chimera.diagnostics"]
+    raw_level = text_arg("level", 16).upper()
+    selected_level = raw_level if raw_level in diagnostics_service.VALID_LEVELS else ""
+    snapshot = diagnostics_service.get_snapshot(
+        ctx(),
+        database(),
+        settings,
+        buffer,
+        level=selected_level or None,
+    )
+    return render_template(
+        "admin/diagnostics.html",
+        snapshot=snapshot,
+        selected_level=selected_level,
+    )
+
+
+@bp.get("/diagnostics/export")
+@system_required(SystemPermission.DIAGNOSTICS_VIEW)
+def diagnostics_export() -> Any:
+    settings = current_app.extensions["chimera.settings"]
+    buffer = current_app.extensions["chimera.diagnostics"]
+    current = ctx()
+    raw_level = text_arg("level", 16).upper()
+    selected_level = raw_level if raw_level in diagnostics_service.VALID_LEVELS else ""
+    snapshot = diagnostics_service.get_snapshot(
+        current,
+        database(),
+        settings,
+        buffer,
+        level=selected_level or None,
+    )
+    from chimera.core import audit as audit_core
+
+    audit_core.record(current, "diagnostics.exported", entity_type="Diagnostics")
+    db().commit()
+    report = diagnostics_service.render_redacted_report(snapshot)
+    return Response(
+        report,
+        mimetype="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="chimera-diagnostics-redacted.txt"',
+        },
+    )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from datetime import timedelta
 from pathlib import Path
@@ -39,6 +40,7 @@ from chimera.core.security import (
 from chimera.core.sqlite_snapshot import sqlite_error_message
 from chimera.services import auth as auth_service
 from chimera.services import impersonation
+from chimera.services.diagnostics import DiagnosticBuffer
 from chimera.services.local_profile import prepare_local_schema
 from chimera.web import context as web_context
 from chimera.web.local_setup import SETUP_PENDING, register_setup
@@ -69,8 +71,15 @@ def create_app(settings: Settings | None = None, *, setup_token: str | None = No
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
 
     database = Database.from_settings(settings)
+    diag_buffer = DiagnosticBuffer()
     app.extensions["chimera.settings"] = settings
     app.extensions["chimera.db"] = database
+    app.extensions["chimera.diagnostics"] = diag_buffer
+    diag_buffer.record(
+        "INFO",
+        "app",
+        f"Приложение запущено (режим: {settings.mode.value}, СУБД: {database.dialect}).",
+    )
     try:
         _prepare_schema(database, settings)
         crypto.configure(settings.data_encryption_key, settings.blind_index_key)
@@ -143,9 +152,16 @@ def _register_request_hooks(app: Flask, settings: Settings) -> None:
         if app.extensions.get(SETUP_PENDING) and request.endpoint not in {None, "local_setup"}:
             return redirect(url_for("local_setup"))
         if request.method not in SAFE_METHODS:
-            submitted = request.form.get(CSRF_FORM_FIELD) or request.headers.get(CSRF_HEADER)
-            if not csrf_valid(session, submitted):
-                abort(400, description="Сессия устарела: обновите страницу и повторите действие.")
+            # Выход при уже истёкшей сессии не должен падать с 400 из-за отсутствия CSRF.
+            is_expired_logout = (
+                request.endpoint == "auth.logout" and web_context.SESSION_USER not in session
+            )
+            if not is_expired_logout:
+                submitted = request.form.get(CSRF_FORM_FIELD) or request.headers.get(CSRF_HEADER)
+                if not csrf_valid(session, submitted):
+                    abort(
+                        400, description="Сессия устарела: обновите страницу и повторите действие."
+                    )
         web_context.load_request_context()
         state = web_context.state()
         if (
@@ -227,21 +243,53 @@ def _register_template_helpers(app: Flask) -> None:
 
 
 def _register_error_handlers(app: Flask) -> None:
+    is_desktop_local = app.extensions["chimera.settings"].mode is AppMode.DESKTOP_LOCAL
+    diag_buffer: DiagnosticBuffer = app.extensions["chimera.diagnostics"]
+
+    def _record_error(level: str, message: str) -> None:
+        diag_buffer.record(level, "web", message)
+
+    def _rollback_db() -> None:
+        session_db = g.get("db")
+        if session_db is not None:
+            with contextlib.suppress(Exception):
+                session_db.rollback()
+
     def _render(code: int, title: str, message: str) -> tuple[str, int]:
         return render_template("error.html", code=code, title=title, message=message), code
 
-    if app.extensions["chimera.settings"].mode is AppMode.DESKTOP_LOCAL:
-
-        @app.errorhandler(OperationalError)
-        def _sqlite_unavailable(exc: OperationalError) -> tuple[str, int]:
+    @app.errorhandler(OperationalError)
+    def _db_unavailable(exc: OperationalError) -> tuple[str, int]:
+        _rollback_db()
+        endpoint = request.endpoint or "unknown"
+        _record_error("ERROR", f"Ошибка доступности БД ({type(exc).__name__}) на {endpoint}.")
+        if is_desktop_local:
             return _render(
                 503,
                 "База временно недоступна",
-                sqlite_error_message(exc.orig, "Не удалось выполнить операцию в SQLite."),
+                sqlite_error_message(exc.orig, "Не удалось выполнить операцию в локальной базе."),
             )
+        return _render(
+            503,
+            "База данных временно недоступна",
+            "Не удалось связаться с базой данных. Повторите попытку чуть позже "
+            "или обратитесь к администратору.",
+        )
+
+    @app.errorhandler(SQLAlchemyError)
+    def _db_error(exc: SQLAlchemyError) -> tuple[str, int]:
+        _rollback_db()
+        endpoint = request.endpoint or "unknown"
+        _record_error("ERROR", f"Ошибка операции с БД ({type(exc).__name__}) на {endpoint}.")
+        message = "Не удалось выполнить запрос. Повторите попытку или обратитесь к администратору."
+        if request.method == "POST":
+            message = f"{message} Проверьте результат в нужном разделе перед повторным действием."
+        return _render(500, "Ошибка приложения", message)
 
     @app.errorhandler(PermissionDenied)
     def _denied(_exc: PermissionDenied) -> tuple[str, int]:
+        endpoint = request.endpoint or "unknown"
+        _record_error("WARNING", f"Отказ в доступе (403) на {endpoint}.")
         return _render(403, "Доступ запрещён", "У вас нет доступа к этому разделу или действию.")
 
     @app.errorhandler(NotFound)
@@ -258,16 +306,35 @@ def _register_error_handlers(app: Flask) -> None:
             403: "Доступ запрещён",
             404: "Страница не найдена",
             405: "Метод не поддерживается",
+            408: "Превышено время ожидания",
             413: "Файл слишком большой",
+            429: "Слишком много запросов",
+            500: "Ошибка приложения",
+            502: "Нет связи с приложением",
+            503: "Приложение временно недоступно",
+            504: "Превышено время ожидания",
         }
         messages = {
+            401: "Сессия завершена или недействительна. Войдите в систему снова, чтобы продолжить.",
             403: "У вас нет доступа к этому разделу или действию.",
+            404: "Запрошенная страница не найдена или была перемещена.",
             408: "Время ожидания ответа истекло.",
+            429: "Слишком много попыток подряд. Подождите немного и повторите попытку.",
             502: "Не удалось связаться с приложением.",
             503: "Приложение временно недоступно.",
             504: "Приложение не ответило вовремя.",
             500: "Не удалось выполнить запрос.",
         }
+        if exc.code in {401, 403, 408}:
+            _record_error(
+                "WARNING",
+                f"HTTP {exc.code} на маршруте {request.endpoint or 'unknown'}.",
+            )
+        elif exc.code >= 500:
+            _record_error(
+                "ERROR",
+                f"HTTP {exc.code} на маршруте {request.endpoint or 'unknown'}.",
+            )
         # Для запроса без CSRF сохраняем подсказку об обновлении страницы.
         message = (
             exc.description
@@ -280,3 +347,15 @@ def _register_error_handlers(app: Flask) -> None:
                 "Проверьте результат в нужном разделе перед повторным действием."
             )
         return _render(exc.code, titles.get(exc.code, "Ошибка"), message or "")
+
+    @app.errorhandler(Exception)
+    def _unhandled(exc: Exception) -> Any:
+        if isinstance(exc, HTTPException):
+            return _http(exc)
+        _rollback_db()
+        endpoint = request.endpoint or "unknown"
+        _record_error("ERROR", f"Необработанная ошибка {type(exc).__name__} на {endpoint}.")
+        message = "Не удалось выполнить запрос. Повторите попытку или обратитесь к администратору."
+        if request.method == "POST":
+            message = f"{message} Проверьте результат в нужном разделе перед повторным действием."
+        return _render(500, "Ошибка приложения", message)

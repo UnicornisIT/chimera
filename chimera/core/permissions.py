@@ -64,6 +64,7 @@ class SystemPermission(StrEnum):
 
     ORGANIZATIONS_CREATE = "system.organizations.create"
     BACKUPS_MANAGE = "system.backups.manage"
+    DIAGNOSTICS_VIEW = "system.diagnostics.view"
 
 
 P = Permission

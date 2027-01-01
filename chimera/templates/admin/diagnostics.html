@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import table_hint %}
+{% block title %}Системная диагностика{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Системная диагностика</h1>
+        <p>Отредактированные события работы приложения без ПДн, секретов, токенов и трассировок.</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('admin.diagnostics_export', level=selected_level or None) }}">Скачать отчёт</a>
+    </div>
+</div>
+
+<section class="panel">
+    <h2>Состояние системы</h2>
+    <dl class="about-meta">
+        <div>
+            <dt>Версия</dt>
+            <dd>{{ snapshot.app_version }}</dd>
+        </div>
+        <div>
+            <dt>Режим работы</dt>
+            <dd>{{ snapshot.mode_label }}</dd>
+        </div>
+        <div>
+            <dt>СУБД</dt>
+            <dd>
+                {{ snapshot.dialect_label }}
+                {% if snapshot.db_ok %}
+                <span class="badge badge-success">доступна</span>
+                {% else %}
+                <span class="badge badge-danger">недоступна</span>
+                {% endif %}
+            </dd>
+        </div>
+        <div>
+            <dt>Ревизия схемы</dt>
+            <dd>
+                <code>{{ snapshot.schema_current or '—' }}</code>
+                {% if snapshot.schema_up_to_date %}
+                <span class="badge badge-success">актуальна</span>
+                {% else %}
+                <span class="badge badge-warning">требуется {{ snapshot.schema_head }}</span>
+                {% endif %}
+            </dd>
+        </div>
+        <div>
+            <dt>Защита соединения</dt>
+            <dd>
+                Cookie Secure: {{ 'да' if snapshot.session_cookie_secure else 'нет' }} ·
+                HSTS: {{ 'включён' if snapshot.hsts_enabled else 'выключен' }}
+            </dd>
+        </div>
+        <div>
+            <dt>Внешняя отправка</dt>
+            <dd>Телеметрия и отправка журналов во внешние сервисы отключены</dd>
+        </div>
+    </dl>
+</section>
+
+<form method="get" class="filter-bar" action="{{ url_for('admin.diagnostics') }}">
+    <div class="form-field">
+        <label for="diagnostics-level">Уровень событий</label>
+        <select id="diagnostics-level" name="level">
+            <option value=""{% if not selected_level %} selected{% endif %}>Все уровни</option>
+            <option value="ERROR"{% if selected_level == 'ERROR' %} selected{% endif %}>Ошибки</option>
+            <option value="WARNING"{% if selected_level == 'WARNING' %} selected{% endif %}>Предупреждения</option>
+            <option value="INFO"{% if selected_level == 'INFO' %} selected{% endif %}>События</option>
+        </select>
+    </div>
+    <div class="form-actions">
+        <button type="submit" class="btn btn-secondary">Применить</button>
+    </div>
+</form>
+
+{{ table_hint() }}
+<div class="table-wrap" role="region" aria-label="Журнал диагностики" tabindex="0">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th scope="col">Время</th>
+                <th scope="col">Уровень</th>
+                <th scope="col">Источник</th>
+                <th scope="col">Сообщение</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for entry in snapshot.entries %}
+        <tr>
+            <td class="nowrap">{{ entry.timestamp|datetime }}</td>
+            <td>
+                {% if entry.level == 'ERROR' %}
+                <span class="badge badge-danger">{{ entry.level }}</span>
+                {% elif entry.level == 'WARNING' %}
+                <span class="badge badge-warning">{{ entry.level }}</span>
+                {% else %}
+                <span class="badge badge-info">{{ entry.level }}</span>
+                {% endif %}
+            </td>
+            <td class="nowrap"><code>{{ entry.source }}</code></td>
+            <td class="diagnostics-message">{{ entry.message }}</td>
+        </tr>
+        {% else %}
+        <tr>
+            <td colspan="4" class="muted">Записей пока нет.</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}
