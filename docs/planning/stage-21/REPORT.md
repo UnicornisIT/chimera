@@ -43,7 +43,7 @@ Push и merge в `main` не выполнялись.
 7. **Валидатор, документация и тесты**:
    - Обновлены `scripts/check_server_deploy.py` (`OIDC_CA_BUNDLE`), `.env.example`, `docs/security.md`, `docs/deployment.md`, `docs/project-structure.md`.
    - Создана документация `docs/oidc-server-chimera.md` с настройкой, Break-Glass и планом отката миграции `0002`.
-   - Добавлен набор `tests/test_oidc.py` (12 тестов, покрывающих `REQ-21-01`–`REQ-21-14`).
+   - Добавлен набор `tests/test_oidc.py` (13 тестов, покрывающих `REQ-21-01`–`REQ-21-14`).
 
 ## Исправление, выявленное при живом тесте с Keycloak 26.2
 
@@ -64,18 +64,17 @@ Push и merge в `main` не выполнялись.
 | Проверка отсутствия посторонней атрибуции | **PASS** | `ATTRIBUTION_HITS=0` (повторно проверено для `REPORT.md`) |
 | `git -C ..\manticore status --short` | **PASS** | чисто (`MANTICORE_STAT=0`) |
 | Roundtrip миграции Alembic `0002` на SQLite | **PASS** | `upgrade head` → `alembic check` (No new upgrade operations) → `downgrade 0001` → `upgrade head` |
-| `pytest --chimera-postgres -q` (локальный PostgreSQL 16.16, **до** финального фикса `post_logout_redirect_uri`) | **PASS** | `562 passed, 1 skipped` (`CHIMERA_STAGE02_TEST_POSTGRES=1`) in 1046.21s |
-| `pytest -q tests/test_oidc.py tests/test_config.py tests/test_auth.py tests/test_platform.py` (**после** фикса `post_logout_redirect_uri`) | **PASS** | `114 passed, 1 skipped` (PG WSGI) in 96.81s |
+| `pytest --chimera-postgres -q` (локальный PostgreSQL 16.16, **после** правки `post_logout_redirect_uri` и нового HTTPS-теста) | **PASS** | `563 passed, 1 skipped` (`CHIMERA_STAGE02_TEST_POSTGRES=1`) in 796.13s |
+| Живой локальный HTTPS-тест Desktop Remote (`test_desktop_remote_live_https_metadata_and_navigation_policy`) | **PASS** | Реальный TLS 1.2+ к `/auth/oidc/metadata`, `probe_https_server`, `fetch_server_oidc_origin`, отказ на недоверенный CA без обхода TLS, allowlist `idp_origin` в `NavigationPolicy` |
+| Сборка Windows EXE и установщика (`.\build_windows_desktop.ps1` с `authlib`/`joserfc`/`requests`) | **PASS** | `dist\Chimera.exe` (`head=0002`, `commit=e9e48f3`, `PACKAGED SMOKE TEST: PASS`, `resources ok`, `missing: []`), `dist\installer\Chimera-Setup-0.1.0.exe` (`37802931` байт, `INSTALLER PE & CHECKSUM: PASS`, `SHA256SUMS.txt` и `desktop-update.json` проверены) |
 | Живой E2E в **WSL 2 Ubuntu 24.04 + Docker Engine** против Keycloak 26.2 (`smoke-chimera-oidc.sh`) | **PASS** (5/5) | 1) отклонён подменённый `state`; 2) реальный вход привязанного пользователя через Keycloak 26.2 (`PKCE S256` + `JWKS RS256` + `(issuer, sub)`) и изоляция организаций; 3) `RP-Initiated Logout` (HTTP `200`, `client_id=chimera-server`, `logged_out=1`); 4) непривязанный пользователь с совпадающими `username` и `email` — fail-closed; 5) отключённый пользователь — fail-closed; контейнеры, тома и `/tmp/chimera-oidc-e2e` очищены |
 
 > Примечание по предупреждению: `authlib.jose` в `Authlib 1.10.0` выводит `AuthlibDeprecationWarning` (остаётся совместимым до `2.0.0`, ограничено `Authlib>=1.6,<2.0`). Переход на `joserfc` возможен отдельной задачей.
 
 ## Невыполненные проверки (NOT TESTED)
 
-- **NOT TESTED:** Живой вход через Windows EXE (WebView2) в режиме Remote к серверной Chimera с корпоративным DNS и корневым сертификатом внутреннего CA, установленным через GPO/`certlm.msc`.
-- **NOT TESTED:** Повторный полный прогон `pytest --chimera-postgres -q` **после** узкой правки `post_logout_redirect_uri` (будет выполнен на GitHub Actions CI после открытия PR).
-- **NOT TESTED:** Сборка Windows EXE / установщика с новыми зависимостями `Authlib` / `requests` (покрывается CI job `Windows EXE и установщик (Этап 10)`).
-- **NOT TESTED:** Сквозной SSO Manticore ↔ Chimera (запланировано на Этапы 22–23).
+- **NOT TESTED:** Интерактивный вход через Windows EXE (WebView2 GUI) с отдельного физического Windows-клиента в корпоративной LAN через доменный DNS и корневой сертификат внутреннего CA, развёрнутый через GPO/`certlm.msc` (локально выполнены: сборка + smoke-тест `Chimera.exe` и `Chimera-Setup-0.1.0.exe`, живой локальный HTTPS-тест `probe_https_server` + `fetch_server_oidc_origin` + `NavigationPolicy` и живой E2E с Keycloak 26.2).
+- **NOT TESTED:** Сквозной SSO Manticore ↔ Chimera (вне рамок Этапа 21: выполняется на Этапах 22–23; репозиторий `..\manticore` не изменялся).
 
 ## Чеклист ручной приёмки
 
@@ -112,7 +111,7 @@ Push и merge в `main` не выполнялись.
 
 - **Основные риски:**
   - `Authlib 1.10.0` помечает `authlib.jose` как deprecated (совместим до `2.0.0`, закрыто ограничением `<2.0`).
-  - Необходимо отдельно проверить сборку PyInstaller с `authlib`/`joserfc`/`requests` в CI и вход через WebView2 на физической Windows-машине.
+  - Интерактивный вход через WebView2 на физической Windows-машине с корпоративным DNS/GPO CA потребуется проверить при развёртывании пилотного стенда.
 - **План отката:**
   - **Быстрый (рекомендуемый):** задать `OIDC_AUTH_MODE=local`, `BREAK_GLASS_ENABLED=false` в `.env` и перезапустить сервис; данные `user_identities`, организации и аудит сохраняются.
   - **Полный откат БД:** после создания резервной копии и остановки приложения выполнить `alembic downgrade 0001`.

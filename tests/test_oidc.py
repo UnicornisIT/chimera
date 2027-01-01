@@ -989,3 +989,83 @@ def test_navigation_policy_idp_allowlist_and_desktop_metadata(
 
     # Убираем warning о неиспользованных вспомогательных импортах.
     _ = (datetime, hashlib, x509, NameOID, OidcUnavailableError)
+
+
+def test_desktop_remote_live_https_metadata_and_navigation_policy(
+    settings: Settings, database: Database, tmp_path: Path
+) -> None:
+    import ipaddress
+    import threading
+
+    from cryptography.hazmat.primitives import hashes
+    from werkzeug.serving import ThreadedWSGIServer
+
+    from chimera.desktop.config import probe_https_server
+
+    app, _, _, _, _ = _make_server_app_with_fake_oidc(
+        settings, database, auth_mode=OidcAuthMode.OIDC_REQUIRED
+    )
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.datetime.now(datetime.UTC)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=2))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+            critical=False,
+        )
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / "remote-ca.pem"
+    key_path = tmp_path / "remote-key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+
+    server = ThreadedWSGIServer(
+        "127.0.0.1",
+        0,
+        app,
+        ssl_context=(str(cert_path), str(key_path)),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    server_url = f"https://127.0.0.1:{server.server_port}"
+    try:
+        trusted_ctx = ssl.create_default_context(cafile=str(cert_path))
+        trusted_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        # Реальный TLS-запрос проверки сервера и чтения /auth/oidc/metadata.
+        probe_https_server(server_url, timeout=5.0, ssl_context=trusted_ctx)
+        idp_origin = fetch_server_oidc_origin(server_url, timeout=5.0, ssl_context=trusted_ctx)
+        assert idp_origin == "https://idp-test.lan.example"
+
+        # Недоверенный CA отклоняется без обхода TLS (возвращает None).
+        untrusted_ctx = ssl.create_default_context()
+        untrusted_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        assert fetch_server_oidc_origin(server_url, timeout=5.0, ssl_context=untrusted_ctx) is None
+
+        policy = NavigationPolicy(ui_origin=("http", "127.0.0.1:50300"))
+        policy.set_app_url(server_url)
+        policy.set_idp_url(idp_origin)
+        assert (
+            policy.evaluate(f"{idp_origin}/realms/chimera-test/protocol/openid-connect/auth").action
+            is NavigationAction.ALLOW_IN_APP
+        )
+        assert policy.evaluate("https://evil.example/login").action is NavigationAction.BLOCK
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
