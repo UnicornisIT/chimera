@@ -62,7 +62,7 @@ desktop/                упаковка PyInstaller, Inno Setup, sign_windows_b
 deploy/                 Dockerfile, docker-compose (base + https overlay), nginx, systemd, шрифты
 tests/                  pytest; фикстуры с Faker ru_RU
 scripts/                служебные проверки (check_forbidden_files.py, check_server_deploy.py)
-docs/                   документация (включая desktop-updates.md, server-lan-https.md)
+docs/                   документация (включая desktop-updates.md, server-lan-https.md, database-parity.md)
   adr/                  архитектурные решения (ADR-0001-desktop-update-trust.md)
 ```
 

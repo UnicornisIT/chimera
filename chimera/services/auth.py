@@ -6,12 +6,13 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from chimera.core import audit
 from chimera.core.config import Settings
 from chimera.core.context import FieldErrors, ServiceContext, ServiceError
-from chimera.core.db import utcnow
+from chimera.core.db import is_unique_violation, utcnow
 from chimera.core.permissions import Role
 from chimera.core.security import hash_password, password_problems, verify_password
 from chimera.core.tenancy import bind_organization, unscoped
@@ -187,8 +188,14 @@ def register(
         password_hash=hash_password(password),
         status=UserStatus.PENDING,
     )
-    session.add(user)
-    session.flush()
+    try:
+        with session.begin_nested():
+            session.add(user)
+            session.flush()
+    except IntegrityError as exc:
+        if is_unique_violation(exc):
+            raise FieldErrors({"username": "Такой логин уже занят."}) from None
+        raise
     bind_organization(session, organization_id)
     request = AccessRequest(
         user_id=user.id, organization_id=organization_id, comment=optional_text(comment)

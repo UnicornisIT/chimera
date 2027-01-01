@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from typing import Any
 
 from sqlalchemy import DateTime, Engine, Enum, MetaData, create_engine, event
 from sqlalchemy.engine import Dialect, make_url
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.types import TypeDecorator
@@ -28,6 +30,24 @@ NAMING_CONVENTION = {
 }
 
 SQLITE_BUSY_TIMEOUT_MS = 5000
+_SQLITE_CONSTRAINT_UNIQUE = 2067
+
+
+def _json_dumps(value: object) -> str:
+    # Сохраняет кириллицу в UTF-8 для корректного поиска по JSON-полям аудита на обеих СУБД.
+    return json.dumps(value, ensure_ascii=False)
+
+
+def is_unique_violation(exc: IntegrityError) -> bool:
+    """Распознаёт нарушение UNIQUE-ограничения в PostgreSQL (23505) и SQLite (2067)."""
+    orig = exc.orig
+    if orig is None:
+        return False
+    if getattr(orig, "sqlstate", None) == "23505":
+        return True
+    if getattr(orig, "sqlite_errorcode", None) == _SQLITE_CONSTRAINT_UNIQUE:
+        return True
+    return "UNIQUE constraint failed" in str(orig)
 
 
 def utcnow() -> datetime:
@@ -110,10 +130,17 @@ def make_engine(
             echo=echo,
             connect_args={"check_same_thread": False},
             poolclass=StaticPool if in_memory else None,
+            json_serializer=_json_dumps,
         )
         _configure_sqlite(engine, wal=not in_memory)
         return engine
-    engine = create_engine(url, echo=echo, pool_pre_ping=True, hide_parameters=True)
+    engine = create_engine(
+        url,
+        echo=echo,
+        pool_pre_ping=True,
+        hide_parameters=True,
+        json_serializer=_json_dumps,
+    )
     if url.drivername == "postgresql+psycopg":
 
         @event.listens_for(engine, "do_connect")

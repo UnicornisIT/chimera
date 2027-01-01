@@ -4,7 +4,7 @@
 - Python 3.11 (ровно, `>=3.11,<3.12` — совместимость с Manticore для будущего общего лаунчера).
 - Flask 3, Jinja2, немного ванильного JS (без SPA и без сборщиков фронтенда). Для перетаскивания — SortableJS из `static/vendor/` (файл в репозитории, без CDN).
 - SQLAlchemy 2.x (ORM, типизированные `Mapped[...]`), Alembic для миграций.
-- PostgreSQL 16 на сервере; SQLite в локальном режиме Windows-клиента. Код не использует диалект-специфичные возможности без обёртки; CI гоняет тесты на обеих БД.
+- PostgreSQL 16 на сервере; SQLite в локальном режиме Windows-клиента. Код не использует диалект-специфичные возможности без обёртки; CI гоняет тесты на обеих БД. Сводка различий и адаптеров — в [docs/database-parity.md](database-parity.md).
 - openpyxl/pandas — импорт/экспорт таблиц; docxtpl + python-docx — документы; fpdf2 — нативные PDF; pypdf — защита PDF.
 - pytest, Ruff, mypy (strict для `chimera/core` и `chimera/services`).
 
