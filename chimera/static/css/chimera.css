@@ -82,6 +82,7 @@ a.module-card:active { transform: translateY(1px); }
   border-radius: var(--radius-sm);
   font-size: .75rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 .flash-message { padding: var(--space-3); margin-bottom: var(--space-3); border-radius: var(--radius-md); }
 .theme-field { max-width: 240px; }

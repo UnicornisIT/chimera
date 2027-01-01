@@ -218,7 +218,34 @@ def test_server_mode_operational_error_hides_details(
 
 
 def test_enhanced_form_401_403_400_and_logout_recovery(client: FlaskClient, world: World) -> None:
-    # Неавторизованный POST с X-Chimera-Form: 1 получает 401 вместо 302.
+    # Неавторизованный POST с X-Chimera-Form: 1 при пустой сессии и отсутствующем/устаревшем CSRF
+    # получает 401 (со ссылкой «Войти снова»), а не 400.
+    stale_csrf = client.post(
+        "/admin/divisions",
+        data={"csrf_token": "stale-token", "name": "Тестовое отделение", "kind": "division"},
+        headers={"X-Chimera-Form": "1"},
+    )
+    assert stale_csrf.status_code == 401
+    stale_body = stale_csrf.get_data(as_text=True)
+    assert "Войти снова" in stale_body
+    assert "Сессия завершена" in stale_body
+
+    missing_csrf = client.post(
+        "/admin/divisions",
+        data={"name": "Тестовое отделение", "kind": "division"},
+        headers={"X-Chimera-Form": "1"},
+    )
+    assert missing_csrf.status_code == 401
+
+    # На публичных маршрутах входа/регистрации отсутствие CSRF остаётся 400.
+    login_no_csrf = client.post(
+        "/login",
+        data={"username": "col.curator", "password": "wrong"},
+        headers={"X-Chimera-Form": "1"},
+    )
+    assert login_no_csrf.status_code == 400
+
+    # Неавторизованный POST с X-Chimera-Form: 1 и валидным CSRF также получает 401 вместо 302.
     token = csrf(client, "/login")
     expired = client.post(
         "/admin/divisions",
@@ -235,9 +262,17 @@ def test_enhanced_form_401_403_400_and_logout_recovery(client: FlaskClient, worl
     assert expired_logout.status_code == 302
     assert "/login" in expired_logout.headers["Location"]
 
-    # Для авторизованного пользователя CSRF на /logout остаётся строго обязательным.
+    # Для авторизованного пользователя CSRF на /logout и защищённых формах остаётся обязательным.
     login(client, world.college.users[Role.CURATOR].username)
     assert client.post("/logout").status_code == 400
+    assert (
+        client.post(
+            "/admin/divisions",
+            data={"name": "X", "kind": "division"},
+            headers={"X-Chimera-Form": "1"},
+        ).status_code
+        == 400
+    )
     assert client.post("/logout", data={"csrf_token": csrf(client, "/")}).status_code == 302
 
     # forms.js сохраняет непарольные поля при 401/403/400/ошибках сети и очищает только пароли.
@@ -279,6 +314,8 @@ def test_admin_diagnostics_access_control_redaction_and_export(
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
     assert "Системная диагностика" in html
+    assert '<td class="nowrap">' in html
+    assert '<span class="badge badge-danger">ERROR</span>' in html
     assert "Телеметрия и отправка журналов во внешние сервисы отключены" in html
     for leaked in (
         "SuperSecret99",
