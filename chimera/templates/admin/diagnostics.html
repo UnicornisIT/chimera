@@ -89,7 +89,7 @@
         {% for entry in snapshot.entries %}
         <tr>
             <td class="nowrap">{{ entry.timestamp|datetime }}</td>
-            <td>
+            <td class="nowrap">
                 {% if entry.level == 'ERROR' %}
                 <span class="badge badge-danger">{{ entry.level }}</span>
                 {% elif entry.level == 'WARNING' %}

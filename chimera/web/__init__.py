@@ -159,6 +159,13 @@ def _register_request_hooks(app: Flask, settings: Settings) -> None:
             if not is_expired_logout:
                 submitted = request.form.get(CSRF_FORM_FIELD) or request.headers.get(CSRF_HEADER)
                 if not csrf_valid(session, submitted):
+                    if (
+                        request.headers.get("X-Chimera-Form") == "1"
+                        and web_context.SESSION_USER not in session
+                        and request.endpoint
+                        not in {"auth.login", "auth.register", "local_setup", None}
+                    ):
+                        abort(401)
                     abort(
                         400, description="Сессия устарела: обновите страницу и повторите действие."
                     )
