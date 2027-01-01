@@ -252,12 +252,30 @@ def validate_server_env(
     for dir_var in ("CHIMERA_DATA_DIR", "CHIMERA_UPLOAD_DIR", "CHIMERA_BACKUP_DIR"):
         _check_data_dir_value(values, dir_var, errors)
 
+    oidc_ca_raw = (values.get("OIDC_CA_BUNDLE") or "").strip()
+    if oidc_ca_raw:
+        ca_path = Path(oidc_ca_raw)
+        if repo_root is not None and _is_inside(ca_path, repo_root):
+            errors.append("OIDC_CA_BUNDLE: файл CA не должен храниться внутри репозитория.")
+        if check_cert_files:
+            try:
+                if not ca_path.is_file():
+                    errors.append("OIDC_CA_BUNDLE: файл сертификата CA не найден.")
+                else:
+                    chain = x509.load_pem_x509_certificates(ca_path.read_bytes())
+                    if not chain:
+                        errors.append("OIDC_CA_BUNDLE: файл не содержит X.509 сертификатов.")
+            except (OSError, ValueError):
+                errors.append("OIDC_CA_BUNDLE: не удалось прочитать PEM-файл сертификата CA.")
+
     # Используем временный каталог, чтобы Linux-пути (/var/lib/chimera) проверялись и на Windows.
     with tempfile.TemporaryDirectory() as temp_dir:
         sanitized = dict(values)
         sanitized["CHIMERA_DATA_DIR"] = temp_dir
         sanitized.pop("CHIMERA_UPLOAD_DIR", None)
         sanitized.pop("CHIMERA_BACKUP_DIR", None)
+        if oidc_ca_raw and not check_cert_files:
+            sanitized.pop("OIDC_CA_BUNDLE", None)
         try:
             load_settings(env=sanitized, require_secrets=True)
         except ConfigError as exc:

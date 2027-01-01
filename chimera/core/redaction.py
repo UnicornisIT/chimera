@@ -12,6 +12,8 @@ _AUTH_SCHEME_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+")
 _KEY_VALUE_SECRET_RE = re.compile(
     r"(?i)\b(secret[_-]?key|data[_-]?encryption[_-]?key|blind[_-]?index[_-]?key|"
     r"database[_-]?url|postgres[_-]?password|password|passwd|pwd|token|"
+    r"oidc[_-]?client[_-]?secret|client[_-]?secret|id[_-]?token|access[_-]?token|"
+    r"refresh[_-]?token|logout[_-]?token|code[_-]?verifier|"
     r"csrf[_-]?token|set-cookie|cookie|authorization|chimera[_-]?session|"
     r"session(?:id)?|api[_-]?key)\s*([=:])\s*([^\s,;\"'&]+)"
 )

@@ -29,8 +29,100 @@
     <div class="form-actions"><button type="submit" class="btn">Сохранить</button></div>
 </form>
 {% if can_manage_account %}
+<section class="panel">
+    <h2>Статус учётной записи</h2>
+    <p>
+        Текущее состояние:
+        {% if u.is_active %}
+        <span class="badge badge-success">активна</span>
+        {% else %}
+        <span class="badge badge-warning">{{ {'pending': 'ожидает решения', 'disabled': 'отключена', 'rejected': 'отклонена'}.get(u.status.value, 'недоступна') }}</span>
+        {% endif %}
+        {% if is_target_oidc_only %}<span class="badge badge-info">только единый вход</span>{% endif %}
+    </p>
+    {% if u.id != ctx.user_id %}
+    {% if u.is_active %}
+    <form method="post" action="{{ url_for('admin.user_set_status', membership_id=membership.id) }}" class="inline-form" data-confirm-title="Отключить учётную запись?" data-confirm="Все активные сессии пользователя будут немедленно завершены, и вход станет недоступен во всех организациях.">
+        {{ csrf_field() }}
+        <input type="hidden" name="active" value="0">
+        {{ confirm_button('Отключить учётную запись') }}
+    </form>
+    {% else %}
+    <form method="post" action="{{ url_for('admin.user_set_status', membership_id=membership.id) }}" class="inline-form" data-confirm-title="Включить учётную запись?" data-confirm="Пользователь снова сможет входить в систему согласно назначенным ролям.">
+        {{ csrf_field() }}
+        <input type="hidden" name="active" value="1">
+        {{ confirm_button('Включить учётную запись') }}
+    </form>
+    {% endif %}
+    {% endif %}
+</section>
+
+<section class="panel">
+    <h2>Привязки единого входа (OIDC)</h2>
+    <p class="muted small">Сопоставление выполняется строго по паре <code>(issuer, sub)</code>. Автоматическая привязка по логину или почте отключена.</p>
+    {% if identities %}
+    <div class="table-wrap" role="region" aria-label="Привязки OIDC" tabindex="0">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Поставщик (issuer)</th>
+                    <th scope="col">Идентификатор (sub)</th>
+                    <th scope="col">Логин в IdP</th>
+                    <th scope="col">Последний вход</th>
+                    <th scope="col">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for ident in identities %}
+                <tr>
+                    <td><code>{{ ident.issuer }}</code></td>
+                    <td><code>{{ ident.subject }}</code></td>
+                    <td>{{ ident.preferred_username or '—' }}</td>
+                    <td class="nowrap">{{ (ident.last_login_at|datetime) or '—' }}</td>
+                    <td>
+                        <form method="post" action="{{ url_for('admin.user_unlink_identity', membership_id=membership.id) }}" class="inline-form" data-confirm-title="Удалить привязку единого входа?" data-confirm="Все активные сессии пользователя будут завершены, и вход через эту внешнюю учётную запись перестанет работать.">
+                            {{ csrf_field() }}
+                            <input type="hidden" name="identity_id" value="{{ ident.id }}">
+                            {{ confirm_button('Отвязать') }}
+                        </form>
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="muted">Внешние учётные записи пока не привязаны.</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('admin.user_link_identity', membership_id=membership.id) }}" class="form-actions-top">
+        {{ csrf_field() }}
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="oidc-issuer">Issuer (HTTPS URL)</label>
+                <input id="oidc-issuer" name="issuer" type="url" value="{{ default_oidc_issuer or '' }}" placeholder="https://idp-test.lan.example/realms/chimera-test" required>
+            </div>
+            <div class="form-field">
+                <label for="oidc-subject">Идентификатор пользователя (sub)</label>
+                <input id="oidc-subject" name="subject" type="text" maxlength="255" required autocomplete="off">
+            </div>
+            <div class="form-field">
+                <label for="oidc-preferred-username">Логин в IdP (справочно)</label>
+                <input id="oidc-preferred-username" name="preferred_username" type="text" maxlength="150" autocomplete="off">
+            </div>
+            <div class="form-field">
+                <label for="oidc-email-at-link">Почта в IdP (справочно)</label>
+                <input id="oidc-email-at-link" name="email_at_link" type="email" maxlength="320" autocomplete="off">
+            </div>
+        </div>
+        <div class="form-actions"><button type="submit" class="btn btn-secondary">Привязать учётную запись</button></div>
+    </form>
+</section>
+
 <form method="post" action="{{ url_for('admin.user_reset_password', membership_id=membership.id) }}" class="panel" data-confirm-title="Установить временный пароль?" data-confirm="Текущий пароль перестанет действовать. При следующем входе пользователю потребуется сменить временный пароль.">
     <h2>Временный пароль</h2>
+    {% if is_target_oidc_only %}
+    <p class="muted small">Учётная запись создана только для единого входа. Установка временного пароля нужна только при откате на локальный вход.</p>
+    {% endif %}
     {{ csrf_field() }}
     <div class="form-grid">
         <div class="form-field"><label for="password">Новый временный пароль</label><input id="password" name="password" type="password" required autocomplete="new-password"></div>

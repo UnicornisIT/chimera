@@ -35,6 +35,7 @@ from chimera.core.security import (
     SAFE_METHODS,
     csrf_token,
     csrf_valid,
+    is_oidc_only_password,
     security_headers,
 )
 from chimera.core.sqlite_snapshot import sqlite_error_message
@@ -42,6 +43,7 @@ from chimera.services import auth as auth_service
 from chimera.services import impersonation
 from chimera.services.diagnostics import DiagnosticBuffer
 from chimera.services.local_profile import prepare_local_schema
+from chimera.services.oidc_client import OidcClient
 from chimera.web import context as web_context
 from chimera.web.local_setup import SETUP_PENDING, register_setup
 
@@ -75,6 +77,7 @@ def create_app(settings: Settings | None = None, *, setup_token: str | None = No
     app.extensions["chimera.settings"] = settings
     app.extensions["chimera.db"] = database
     app.extensions["chimera.diagnostics"] = diag_buffer
+    app.extensions["chimera.oidc"] = OidcClient(settings) if settings.oidc_enabled else None
     diag_buffer.record(
         "INFO",
         "app",
@@ -147,16 +150,18 @@ def _register_request_hooks(app: Flask, settings: Settings) -> None:
             )
         ):
             return Response("Локальный профиль доступен только на этом компьютере.", 400)
-        if request.endpoint in {"static", "main.healthz"}:
+        if request.endpoint in {"static", "main.healthz", "auth.oidc_metadata"}:
             return None
         if app.extensions.get(SETUP_PENDING) and request.endpoint not in {None, "local_setup"}:
             return redirect(url_for("local_setup"))
         if request.method not in SAFE_METHODS:
+            # Back-Channel Logout аутентифицируется подписанным JWT, а не cookie-CSRF.
+            is_backchannel_logout = request.endpoint == "auth.oidc_backchannel_logout"
             # Выход при уже истёкшей сессии не должен падать с 400 из-за отсутствия CSRF.
             is_expired_logout = (
                 request.endpoint == "auth.logout" and web_context.SESSION_USER not in session
             )
-            if not is_expired_logout:
+            if not is_expired_logout and not is_backchannel_logout:
                 submitted = request.form.get(CSRF_FORM_FIELD) or request.headers.get(CSRF_HEADER)
                 if not csrf_valid(session, submitted):
                     if (
@@ -216,6 +221,7 @@ def _register_template_helpers(app: Flask) -> None:
     def _inject() -> dict[str, Any]:
         state = web_context.state()
         ctx = g.get("ctx")
+        current_settings: Settings = app.extensions["chimera.settings"]
         return {
             "app_metadata": APP_METADATA,
             "app_version": app_version(),
@@ -234,6 +240,16 @@ def _register_template_helpers(app: Flask) -> None:
             "csrf_field_name": CSRF_FORM_FIELD,
             "get_feature": get_feature,
             "now": utcnow,
+            "oidc_auth_mode": current_settings.oidc_auth_mode.value,
+            "oidc_enabled": current_settings.oidc_enabled,
+            "oidc_provider_name": current_settings.oidc_provider_name,
+            "oidc_issuer": current_settings.oidc_issuer if current_settings.oidc_enabled else None,
+            "break_glass_active": (
+                current_settings.mode is AppMode.SERVER and current_settings.break_glass_enabled
+            ),
+            "is_oidc_only_user": (
+                is_oidc_only_password(state.user.password_hash) if state.user is not None else False
+            ),
         }
 
     @app.template_filter("datetime")

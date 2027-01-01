@@ -17,7 +17,12 @@ from chimera.core.config import ConfigError
 from chimera.core.db import Database
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
-_REQUIRED_RESOURCES = ("env.py", "script.py.mako", "versions/20261025_0001_initial_schema.py")
+_REQUIRED_RESOURCES = (
+    "env.py",
+    "script.py.mako",
+    "versions/20261025_0001_initial_schema.py",
+    "versions/20270101_0002_oidc_identities.py",
+)
 
 
 class SchemaTooNewError(RuntimeError):

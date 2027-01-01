@@ -34,6 +34,7 @@ from chimera.desktop.config import (
     _check_not_bundle_dir,
     _reject_links,
     default_client_config_dir,
+    fetch_server_oidc_origin,
     save_client_config,
 )
 from chimera.desktop.diagnostics import close_desktop_logging, configure_desktop_logging
@@ -325,6 +326,11 @@ def _run_webview(
                 target_holder[:] = [target_url]
             else:
                 nav_policy_holder[0].set_app_url(target_url)
+                if target_url.startswith("https://"):
+                    idp_origin = fetch_server_oidc_origin(target_url)
+                    nav_policy_holder[0].set_idp_url(idp_origin)
+                else:
+                    nav_policy_holder[0].set_idp_url(None)
                 target_holder[:] = [target_url]
         else:
             target_holder[:] = [target_url]
@@ -454,9 +460,14 @@ def _run_webview(
                 return
             if nav_guard_script_path.is_file():
                 window.evaluate_js(nav_guard_script_path.read_text(encoding="utf-8"))
-            if current_url not in {startup_url, chooser_url, error_url} and (
-                updater_script_path.is_file()
-            ):
+            parsed_current = urlsplit(current_url)
+            current_origin = (parsed_current.scheme.lower(), parsed_current.netloc.lower())
+            is_app_page = (
+                nav_policy.app_origin is not None
+                and current_origin == nav_policy.app_origin
+                and current_url not in {startup_url, chooser_url, error_url}
+            )
+            if is_app_page and updater_script_path.is_file():
                 window.evaluate_js(updater_script_path.read_text(encoding="utf-8"))
         except Exception:
             log.warning("Could not initialize bundled desktop WebView guards")

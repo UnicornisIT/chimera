@@ -10,11 +10,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from chimera.core import audit
-from chimera.core.config import Settings
+from chimera.core.config import AppMode, Settings
 from chimera.core.context import FieldErrors, ServiceContext, ServiceError
 from chimera.core.db import is_unique_violation, utcnow
 from chimera.core.permissions import Role
-from chimera.core.security import hash_password, password_problems, verify_password
+from chimera.core.security import (
+    BREAK_GLASS_PASSWORD_MIN_LENGTH,
+    hash_password,
+    is_oidc_only_password,
+    password_problems,
+    verify_password,
+)
 from chimera.core.tenancy import bind_organization, unscoped
 from chimera.core.terms import OrgType
 from chimera.core.validation import (
@@ -119,7 +125,65 @@ def authenticate(
     return user
 
 
+def revoke_user_sessions(user: User) -> None:
+    """Немедленно делает недействительными все активные сессии пользователя."""
+    user.session_version = (user.session_version or 1) + 1
+
+
+def authenticate_break_glass(
+    session: Session,
+    username: str,
+    password: str,
+    *,
+    ip: str | None,
+    settings: Settings,
+) -> User:
+    """Аварийный локальный вход для суперадминистраторов из белого списка Break-Glass."""
+    if settings.mode is not AppMode.SERVER or not settings.break_glass_enabled:
+        raise AuthenticationFailed("Аварийный вход отключён.")
+    login = normalize_username(username)
+    policy = LoginPolicy.from_settings(settings)
+    if _recent_failures(session, login, ip, policy.window_seconds) >= policy.max_attempts:
+        raise LoginThrottled("Слишком много неудачных попыток. Повторите вход позже.")
+
+    allowed = login in settings.break_glass_allowed_usernames
+    user = session.scalar(select(User).where(User.username == login)) if allowed else None
+    password_ok = (
+        user is not None
+        and user.is_superadmin
+        and user.status is UserStatus.ACTIVE
+        and not is_oidc_only_password(user.password_hash)
+        and len(password) >= BREAK_GLASS_PASSWORD_MIN_LENGTH
+        and verify_password(user.password_hash, password)
+    )
+    if not password_ok or user is None:
+        # Выравниваем время проверки при несуществующем/запрещённом логине.
+        if user is None:
+            verify_password(_DUMMY_HASH, password)
+        session.add(LoginAttempt(username=login, ip=ip, note="break_glass"))
+        audit.record(
+            ServiceContext(session=session, username=login, ip=ip),
+            "auth.break_glass_failed",
+            entity_type="User",
+            entity_id=user.id if user else None,
+        )
+        raise AuthenticationFailed("Аварийный вход отклонён. Проверьте логин и пароль.")
+
+    session.execute(delete(LoginAttempt).where(LoginAttempt.username == login))
+    user.last_login_at = utcnow()
+    audit.record(
+        ServiceContext(session=session, user_id=user.id, username=user.username, ip=ip),
+        "auth.break_glass_login",
+        entity=user,
+    )
+    return user
+
+
 def change_password(ctx: ServiceContext, user: User, current: str, new: str) -> None:
+    if is_oidc_only_password(user.password_hash):
+        raise FieldErrors(
+            {"current_password": "Для этой учётной записи пароль управляется через единый вход."}
+        )
     if not verify_password(user.password_hash, current):
         raise FieldErrors({"current_password": "Текущий пароль указан неверно."})
     if current == new:
@@ -143,6 +207,7 @@ def set_password(
     user.password_hash = hash_password(new)
     user.must_change_password = must_change
     user.password_changed_at = utcnow()
+    revoke_user_sessions(user)
     audit.record(ctx, action, entity=user, before=before, after=audit.snapshot(user))
 
 

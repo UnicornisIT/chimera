@@ -52,6 +52,7 @@ from chimera.models import (
     Membership,
     Organization,
     User,
+    UserIdentity,
     UserStatus,
 )
 from chimera.services import audit_log, auth, backup, organizations, users
@@ -91,7 +92,7 @@ def _run_pg_admin(database_url: str, statements: list[sql.Composed]) -> None:
 
 def test_parity_schema_head_and_roundtrip(database: Database, tmp_path: Path) -> None:
     state = schema_state(database.engine, database.url)
-    assert state.up_to_date and state.current == "0001"
+    assert state.up_to_date and state.current == "0002"
     with database.engine.connect() as conn:
         diff = compare_metadata(
             MigrationContext.configure(conn, opts={"compare_type": True}),
@@ -256,6 +257,54 @@ def test_parity_foreign_keys_uniques_and_enum_checks(
     assert session.scalar(unscoped(select(Division.id).where(Division.id == temp_div_id))) is None
     kept_log = session.get(AuditLog, temp_log_id)
     assert kept_log is not None and kept_log.organization_id is None
+
+    # user_identities: UNIQUE(issuer, subject), UNIQUE(user_id, issuer),
+    # CASCADE / SET NULL и users.session_version.
+    issuer = "https://idp-test.lan.example/realms/chimera-test"
+    u_temp = User(
+        username="oidc.temp",
+        full_name="Временный OIDC",
+        password_hash="!oidc-only",
+    )
+    u_linker = User(
+        username="oidc.linker",
+        full_name="Администратор привязки",
+        password_hash=hash_password(PASSWORD),
+    )
+    session.add_all([u_temp, u_linker])
+    session.flush()
+    assert u_temp.session_version == 1
+
+    ident = UserIdentity(
+        user_id=u_temp.id,
+        issuer=issuer,
+        subject="sub-parity-001",
+        linked_by_user_id=u_linker.id,
+    )
+    session.add(ident)
+    session.flush()
+
+    with pytest.raises(IntegrityError) as dup_sub_exc, session.begin_nested():
+        session.add(UserIdentity(user_id=u_linker.id, issuer=issuer, subject="sub-parity-001"))
+        session.flush()
+    assert is_unique_violation(dup_sub_exc.value)
+
+    with pytest.raises(IntegrityError) as dup_user_iss_exc, session.begin_nested():
+        session.add(UserIdentity(user_id=u_temp.id, issuer=issuer, subject="sub-parity-002"))
+        session.flush()
+    assert is_unique_violation(dup_user_iss_exc.value)
+
+    linker_id = u_linker.id
+    temp_user_id = u_temp.id
+    ident_id = ident.id
+    session.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": linker_id})
+    session.expire_all()
+    refreshed_ident = session.get(UserIdentity, ident_id)
+    assert refreshed_ident is not None and refreshed_ident.linked_by_user_id is None
+
+    session.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": temp_user_id})
+    session.expire_all()
+    assert session.get(UserIdentity, ident_id) is None
     session.rollback()
 
 

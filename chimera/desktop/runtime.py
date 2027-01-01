@@ -51,6 +51,7 @@ _REQUIRED_MIGRATIONS: tuple[str, ...] = (
     "env.py",
     "script.py.mako",
     "versions/20261025_0001_initial_schema.py",
+    "versions/20270101_0002_oidc_identities.py",
 )
 
 _REQUIRED_STATIC_FILES: tuple[str, ...] = (

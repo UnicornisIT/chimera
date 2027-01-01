@@ -31,6 +31,21 @@ html[data-theme="dark"] .login-logo.logo-dark { display: block; }
   html[data-theme="system"] .login-logo.logo-dark { display: block; }
 }
 .login-subtitle { margin: 0 0 var(--space-6); text-align: center; }
+.login-sso-block { margin-bottom: var(--space-4); }
+.login-sso-btn { display: flex; justify-content: center; width: 100%; text-align: center; }
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-4) 0;
+  text-align: center;
+}
+.login-divider::before,
+.login-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
 .login-field { margin-bottom: var(--space-4); }
 .login-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin-top: var(--space-5); }
 .login-actions > :only-child { grid-column: 1 / -1; }

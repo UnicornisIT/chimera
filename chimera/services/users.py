@@ -19,7 +19,7 @@ from chimera.core.context import (
 )
 from chimera.core.db import is_unique_violation, utcnow
 from chimera.core.permissions import Permission, Role
-from chimera.core.security import hash_password, password_problems
+from chimera.core.security import OIDC_ONLY_PASSWORD_HASH, hash_password, password_problems
 from chimera.core.tenancy import unscoped
 from chimera.core.validation import (
     clean_text,
@@ -120,6 +120,7 @@ class NewUserData:
     password: str
     role: str
     division_id: int | None = None
+    oidc_only: bool = False
 
 
 def _parse_role(raw: str) -> Role:
@@ -147,7 +148,9 @@ def create_member(ctx: ServiceContext, data: NewUserData) -> Membership:
         email = normalize_email(data.email)
         if (email_issue := email_problem(email)) is not None:
             problems["email"] = email_issue
-        if password_issues := password_problems(data.password, username=login):
+        if not data.oidc_only and (
+            password_issues := password_problems(data.password, username=login)
+        ):
             problems["password"] = " ".join(password_issues)
         if problems:
             raise FieldErrors(problems)
@@ -155,8 +158,10 @@ def create_member(ctx: ServiceContext, data: NewUserData) -> Membership:
             username=login,
             full_name=full_name,
             email=email,
-            password_hash=hash_password(data.password),
-            must_change_password=True,
+            password_hash=OIDC_ONLY_PASSWORD_HASH
+            if data.oidc_only
+            else hash_password(data.password),
+            must_change_password=not data.oidc_only,
         )
         try:
             with ctx.session.begin_nested():
@@ -240,14 +245,43 @@ def update_member(ctx: ServiceContext, membership_id: int, data: MembershipData)
         )
 
     before = audit.snapshot(membership)
+    was_active = membership.is_active
     membership.role = role
     membership.division_id = _division_for(ctx, role, data.division_id)
     membership.is_active = bool(data.is_active)
+    if was_active and not membership.is_active:
+        from chimera.services.auth import revoke_user_sessions
+
+        revoke_user_sessions(user)
     ctx.session.flush()
     changes = audit.diff(before, audit.snapshot(membership))
     if changes:
         audit.record(ctx, "membership.updated", entity=membership, changes=changes)
     return membership
+
+
+def set_user_status(ctx: ServiceContext, membership_id: int, *, active: bool) -> User:
+    from chimera.services.auth import revoke_user_sessions
+
+    membership = get_membership(ctx, membership_id)
+    if not can_manage_account(ctx, membership):
+        raise PermissionDenied("Изменение статуса этой учётной записи недоступно.")
+    user = membership.user
+    if not active and user.id == ctx.user_id:
+        raise ServiceError("Нельзя отключить собственную учётную запись.")
+    before = audit.snapshot(user)
+    user.status = UserStatus.ACTIVE if active else UserStatus.DISABLED
+    if not active:
+        revoke_user_sessions(user)
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        "user.enabled" if active else "user.disabled",
+        entity=user,
+        before=before,
+        after=audit.snapshot(user),
+    )
+    return user
 
 
 def reset_password(ctx: ServiceContext, membership_id: int, new_password: str) -> None:

@@ -4,7 +4,13 @@
 {% block content %}
 <div class="page-header">
     <div><h1>{{ user.full_name }}</h1><p>Логин: {{ user.username }}{% if user.email %} · {{ user.email }}{% endif %}</p></div>
-    <div class="page-actions"><a class="btn" href="{{ url_for('auth.change_password') }}">Сменить пароль</a></div>
+    <div class="page-actions">
+        {% if is_oidc_only_user %}
+        <span class="badge badge-info">Вход через единую учётную запись</span>
+        {% else %}
+        <a class="btn" href="{{ url_for('auth.change_password') }}">Сменить пароль</a>
+        {% endif %}
+    </div>
 </div>
 <section class="panel" aria-labelledby="appearance-title">
     <h2 id="appearance-title">Оформление</h2>

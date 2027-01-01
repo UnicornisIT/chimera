@@ -28,7 +28,9 @@ chimera/
     organization.py     Organization, Division
     user.py             User, Membership, AccessRequest, LoginAttempt
   services/             бизнес-логика без Flask
-    auth.py             вход, пароли, регистрация, начальный администратор
+    auth.py             вход, пароли, регистрация, начальный администратор, Break-Glass
+    oidc_client.py      OIDC Discovery, PKCE S256, проверка JWKS/JWT и logout_token
+    oidc.py             вход по (issuer, sub), привязки и Back-Channel Logout
     organizations.py    организации и подразделения
     users.py            пользователи, роли, заявки
     impersonation.py    режим «работать как»
@@ -64,7 +66,7 @@ desktop/                упаковка PyInstaller, Inno Setup, sign_windows_b
 deploy/                 Dockerfile, docker-compose (base + https overlay), idp/ (тестовый Keycloak), nginx, systemd, шрифты
 tests/                  pytest; фикстуры с Faker ru_RU
 scripts/                служебные проверки (check_forbidden_files.py, check_server_deploy.py, check_idp_deploy.py)
-docs/                   документация (включая desktop-updates.md, server-lan-https.md, idp-test-deploy.md, database-parity.md)
+docs/                   документация (включая desktop-updates.md, server-lan-https.md, idp-test-deploy.md, oidc-server-chimera.md, database-parity.md)
   adr/                  архитектурные решения (ADR-0001-desktop-update-trust.md, ADR-0002-oidc-sso-server-manticore.md)
 ```
 

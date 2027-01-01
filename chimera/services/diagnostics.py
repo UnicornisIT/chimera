@@ -53,6 +53,10 @@ class DiagnosticsSnapshot:
     hsts_enabled: bool
     telemetry_enabled: bool
     entries: tuple[DiagnosticEntry, ...]
+    oidc_auth_mode: str = "local"
+    oidc_issuer: str | None = None
+    oidc_status: str = "выключен"
+    break_glass_enabled: bool = False
 
 
 def _normalize_level(level: str | None) -> str | None:
@@ -167,6 +171,7 @@ def get_snapshot(
     *,
     level: str | None = None,
     limit: int = 100,
+    oidc_ok: bool | None = None,
 ) -> DiagnosticsSnapshot:
     """Возвращает снимок состояния и отредактированные события для системного администратора."""
     ctx.require_system(SystemPermission.DIAGNOSTICS_VIEW)
@@ -206,6 +211,15 @@ def get_snapshot(
     )
     dialect_label = "PostgreSQL" if database.dialect == "postgresql" else "SQLite"
 
+    if not settings.oidc_enabled:
+        oidc_status = "выключен"
+    elif oidc_ok is True:
+        oidc_status = "доступен"
+    elif oidc_ok is False:
+        oidc_status = "недоступен"
+    else:
+        oidc_status = "не проверен"
+
     return DiagnosticsSnapshot(
         app_version=app_version(),
         mode_label=mode_label,
@@ -218,6 +232,10 @@ def get_snapshot(
         hsts_enabled=settings.enable_hsts,
         telemetry_enabled=False,
         entries=tuple(combined[:safe_limit]),
+        oidc_auth_mode=settings.oidc_auth_mode.value,
+        oidc_issuer=settings.oidc_issuer if settings.oidc_enabled else None,
+        oidc_status=oidc_status,
+        break_glass_enabled=settings.mode is AppMode.SERVER and settings.break_glass_enabled,
     )
 
 
@@ -236,6 +254,11 @@ def render_redacted_report(snapshot: DiagnosticsSnapshot) -> str:
         ),
         f"Защищённые cookie (Secure): {'да' if snapshot.session_cookie_secure else 'нет'}",
         f"HSTS: {'включён' if snapshot.hsts_enabled else 'выключен'}",
+        f"Режим аутентификации (OIDC): {snapshot.oidc_auth_mode} ({snapshot.oidc_status})",
+        (
+            "Аварийный вход (Break-Glass): "
+            f"{'включён' if snapshot.break_glass_enabled else 'выключен'}"
+        ),
         "Телеметрия и внешняя отправка журналов: отключены",
         "",
         "События (от новых к старым):",

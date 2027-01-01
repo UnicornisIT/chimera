@@ -8,6 +8,7 @@ from chimera.models.user import (
     LoginAttempt,
     Membership,
     User,
+    UserIdentity,
     UserStatus,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "Membership",
     "Organization",
     "User",
+    "UserIdentity",
     "UserStatus",
 ]

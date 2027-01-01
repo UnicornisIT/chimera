@@ -10,6 +10,16 @@
 .page-header p { margin: var(--space-1) 0 0; }
 .page-actions, .form-actions, .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .form-actions, .pagination { margin-top: var(--space-4); }
+.form-actions-top { margin-top: var(--space-4); }
+.break-glass-banner {
+  padding: var(--space-2) var(--space-4);
+  background: var(--warning-soft);
+  border-bottom: 1px solid var(--warning-border);
+  color: var(--warning);
+  font-size: var(--font-small);
+  font-weight: 600;
+  text-align: center;
+}
 .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: var(--space-4); }
 .module-card, .panel {
   border: 1px solid var(--border);
