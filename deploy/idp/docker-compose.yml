@@ -1,0 +1,106 @@
+# Изолированный тестовый IdP (Keycloak 26.2 + выделенная PostgreSQL 16 + HTTPS nginx).
+# Только для TEST-контура в LAN. Не подключайте реальные базы данных и не меняйте боевые endpoints.
+# Запуск из корня репозитория (после проверки и рендера realm через scripts/check_idp_deploy.py):
+#   docker compose -f deploy/idp/docker-compose.yml --env-file /etc/chimera-idp/idp.env up -d --wait
+name: chimera-idp-test
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  idp_db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${IDP_POSTGRES_DB:-keycloak}
+      POSTGRES_USER: ${IDP_POSTGRES_USER:-keycloak}
+      POSTGRES_PASSWORD: ${IDP_POSTGRES_PASSWORD:?Задайте IDP_POSTGRES_PASSWORD в idp.env}
+    volumes:
+      - idp_pgdata:/var/lib/postgresql/data
+    networks:
+      - idp_backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *default-logging
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.2
+    restart: unless-stopped
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://idp_db:5432/${IDP_POSTGRES_DB:-keycloak}
+      KC_DB_USERNAME: ${IDP_POSTGRES_USER:-keycloak}
+      KC_DB_PASSWORD: ${IDP_POSTGRES_PASSWORD:?Задайте IDP_POSTGRES_PASSWORD в idp.env}
+      KC_HOSTNAME: https://${IDP_SERVER_NAME:?Задайте IDP_SERVER_NAME в idp.env}${IDP_HTTPS_PORT_SUFFIX:-}
+      KC_HOSTNAME_STRICT: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "false"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-idp-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?Задайте KC_BOOTSTRAP_ADMIN_PASSWORD в idp.env}
+      JAVA_OPTS_APPEND: "-Xms256m -Xmx768m"
+    volumes:
+      - ${IDP_RENDERED_REALM_PATH:?Задайте IDP_RENDERED_REALM_PATH в idp.env}:/opt/keycloak/data/import/realm-chimera-test.json:ro
+    networks:
+      - idp_backend
+      - idp_frontend
+    depends_on:
+      idp_db:
+        condition: service_healthy
+    expose:
+      - "8080"
+      - "9000"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3",
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 120s
+      retries: 24
+    logging: *default-logging
+
+  idp_nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    environment:
+      NGINX_ENVSUBST_FILTER: "^IDP_"
+      IDP_SERVER_NAME: ${IDP_SERVER_NAME:?Задайте IDP_SERVER_NAME в idp.env}
+      IDP_HTTPS_PORT_SUFFIX: ${IDP_HTTPS_PORT_SUFFIX:-}
+    ports:
+      - "${IDP_HTTPS_BIND:-0.0.0.0}:${IDP_HTTPS_PORT:-443}:443"
+      - "${IDP_HTTP_BIND:-127.0.0.1}:${IDP_HTTP_PORT:-80}:80"
+    volumes:
+      - ./nginx-idp-https.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${IDP_TLS_CERT_PATH:?Задайте IDP_TLS_CERT_PATH в idp.env}:/etc/nginx/certs/fullchain.pem:ro
+      - ${IDP_TLS_KEY_PATH:?Задайте IDP_TLS_KEY_PATH в idp.env}:/etc/nginx/certs/privkey.pem:ro
+    networks:
+      - idp_frontend
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+    logging: *default-logging
+
+networks:
+  idp_backend:
+    internal: true
+  idp_frontend:
+
+volumes:
+  idp_pgdata:

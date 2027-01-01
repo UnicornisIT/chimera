@@ -22,7 +22,9 @@
 
 Для тестового серверного стенда с HTTPS в LAN (Linux VM на Hyper-V) используйте
 overlay `deploy/docker-compose.https.yml` и пошаговую инструкцию
-[docs/server-lan-https.md](server-lan-https.md).
+[docs/server-lan-https.md](server-lan-https.md). Для изолированного тестового
+IdP (Keycloak 26.2 + выделенная PostgreSQL 16) см.
+[docs/idp-test-deploy.md](idp-test-deploy.md).
 
 Образ приложения основан на `python:3.11-slim-bookworm` и включает
 `postgresql-client-16` (из репозитория PGDG, чтобы версия `pg_dump` совпадала

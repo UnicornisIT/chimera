@@ -1,0 +1,16 @@
+[Unit]
+Description=Chimera Test IdP (Keycloak 26.2 Docker Compose stack)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/chimera
+ExecStart=/usr/bin/docker compose -f deploy/idp/docker-compose.yml --env-file /etc/chimera-idp/idp.env up -d --remove-orphans
+ExecStop=/usr/bin/docker compose -f deploy/idp/docker-compose.yml --env-file /etc/chimera-idp/idp.env down
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
