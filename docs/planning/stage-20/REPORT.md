@@ -49,13 +49,17 @@ Push и merge в `main` не выполнялись.
 | `.venv\Scripts\pytest.exe -q tests/test_idp_deploy.py tests/test_server_deploy.py` | **PASS** | 32 passed, 1 skipped (PostgreSQL WSGI) in 26.82s |
 | `.venv\Scripts\pytest.exe -q` (SQLite, в песочнице) | **PASS** (кроме 7 NTFS-тестов песочницы) | 536 passed, 8 skipped (3 PostgreSQL 16 + 5 junction), 7 failed только в NTFS/junction/ACL тестах (`test_dev_test_env.py` — 4, `test_local_profile.py` — 3) |
 | `.venv\Scripts\pytest.exe --chimera-postgres -q` (локальный PostgreSQL 16.16, вне песочницы) | **PASS** | 550 passed, 1 skipped (`CHIMERA_STAGE02_TEST_POSTGRES=1`) in 473.96s |
+| Живой E2E в **WSL 2 Ubuntu 24.04 + Docker Engine 29.10.2 + Compose v5.8.1** (`smoke-idp.sh`) | **PASS** (7/7) | `check_idp_deploy` + TLS + рендер realm (`1000:1000`, `0600`); все 3 контейнера `healthy` (`idp_db`, `keycloak:26.2.5`, `idp_nginx:1.27`); `REQ-20-01` (0 портов у `idp_db`/`keycloak`); `REQ-20-02` (HTTPS Discovery `200`, точный `issuer` + `S256`, HTTP→`301`, `/metrics`=`404`, `/health/ready`=`404`); `REQ-20-03/04/05` (оба клиента: PKCE `S256`→`200`, без PKCE→`302 invalid_request`, сторонний `redirect_uri`→`400`); `REQ-20-07` (`kcadm.sh`: создание `test.shared`/`test.noemail`, блокировка `enabled=false` + `/logout`); `REQ-20-08` (`pg_dump`/`pg_restore`: удаление `test.shared` и восстановление с побайтовым совпадением `sub` UUID для обоих пользователей); стек и `/tmp/chimera-idp-smoke` полностью очищены |
+
+### Исправления, выявленные при живом запуске в Docker
+
+- В `deploy/idp/docker-compose.yml` увеличен healthcheck контейнера `keycloak` (`start_period: 120s`, `retries: 24` вместо `60s` / `10`), так как первый холодный старт `keycloak:26.2` выполняет Quarkus augmentation (~56 с) и инициализацию схемы Liquibase (~120 с).
+- В `docs/idp-test-deploy.md` добавлена команда `sudo chown 1000:1000 /etc/chimera-idp/realm-chimera-test.json` (контейнер `keycloak:26.2` работает от UID `1000` и требует право чтения на файл `0600`).
 
 ## Невыполненные проверки (NOT TESTED)
 
-- **NOT TESTED:** Живой запуск `docker compose -f deploy/idp/docker-compose.yml up` на Linux VM (в этой локальной среде Windows нет Docker Engine и Linux VM).
-- **NOT TESTED:** Проверка реального HTTPS-доступа к `https://idp-test.lan.example/realms/chimera-test/.well-known/openid-configuration` с Windows-клиента в LAN (сертификат внутреннего CA).
-- **NOT TESTED:** Выполнение команд `kcadm.sh` (создание, блокировка и отзыв сессий синтетических пользователей) и живого `pg_dump` / `pg_restore` с подтверждением совпадения `sub` на работающем контейнере Keycloak 26.2.
-- **NOT TESTED:** Негативная проверка реального Keycloak на отклонение запроса без `code_challenge` и со сторонним `redirect_uri`.
+- **NOT TESTED:** Проверка HTTPS Discovery с **отдельного физического Windows-клиента** в корпоративной LAN через доменный DNS и корневой сертификат внутреннего CA, развёрнутый через GPO/certlm.msc (живой тест выполнен локально в WSL 2 через `--cacert` и `--resolve`).
+- **NOT TESTED:** Работа `chimera-idp-test.service` после перезагрузки отдельной Linux VM Hyper-V (локально проверен запуск через `docker compose` в WSL 2 с `systemd`).
 
 ## Инструкция ручной проверки на Linux VM
 
@@ -84,5 +88,5 @@ Push и merge в `main` не выполнялись.
 
 ## Риски и план отката
 
-- **Основной риск:** конфигурация `keycloak:26.2` (`--import-realm`, `/dev/tcp/127.0.0.1/9000/health/ready`, `KC_PROXY_HEADERS=xforwarded`) проверена статически и юнит-тестами, но **не запускалась** в живом Docker Compose — при первом запуске на Linux VM потребуется сверить логи контейнера `keycloak` и чек-лист `docs/idp-test-deploy.md`.
+- **Основной риск:** первый холодный старт `keycloak:26.2` на слабом CPU занимает ~2–3 минуты (покрыто `start_period: 120s`, `retries: 24`). При развёртывании на отдельной Linux VM Hyper-V потребуется дополнительно проверить доступ с Windows-клиентов по корпоративному DNS и GPO CA.
 - **Откат:** удаление ветки `stage-20-idp-test` или `git revert` коммита этапа. Действующие сервисы Chimera, Manticore и схема БД (`0001`) не затронуты.

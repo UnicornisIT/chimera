@@ -66,8 +66,8 @@ services:
         ]
       interval: 10s
       timeout: 5s
-      start_period: 60s
-      retries: 10
+      start_period: 120s
+      retries: 24
     logging: *default-logging
 
   idp_nginx:

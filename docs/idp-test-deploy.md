@@ -72,6 +72,7 @@ sudo python3 -m scripts.check_idp_deploy \
   --env-file /etc/chimera-idp/idp.env \
   --check-cert-files \
   --render-realm /etc/chimera-idp/realm-chimera-test.json
+sudo chown 1000:1000 /etc/chimera-idp/realm-chimera-test.json
 sudo chmod 600 /etc/chimera-idp/realm-chimera-test.json
 ```
 
