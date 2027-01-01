@@ -259,6 +259,60 @@ def probe_https_server(
             ) from None
 
 
+def fetch_server_oidc_origin(
+    server_url: str,
+    *,
+    timeout: float = 5.0,
+    ssl_context: ssl.SSLContext | None = None,
+) -> str | None:
+    """Читает доверенный HTTPS origin IdP из /auth/oidc/metadata сервера Chimera."""
+    normalized = validate_server_url(server_url)
+    parsed = urlsplit(normalized)
+    expected_origin = (parsed.scheme.lower(), parsed.netloc.lower())
+    if ssl_context is None:
+        context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+    else:
+        context = ssl_context
+    if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
+        raise ClientConfigError("Отключение проверки TLS-сертификата запрещено.")
+    if context.minimum_version in {
+        ssl.TLSVersion.SSLv3,
+        ssl.TLSVersion.TLSv1,
+        ssl.TLSVersion.TLSv1_1,
+    }:
+        raise ClientConfigError("Использование устаревших версий TLS запрещено.")
+
+    metadata_url = f"{normalized}/auth/oidc/metadata"
+    opener = urllib.request.build_opener(
+        _HttpsOnlyRedirectHandler(expected_origin),
+        urllib.request.HTTPSHandler(context=context),
+    )
+    request = urllib.request.Request(metadata_url, method="GET")  # noqa: S310
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            if response.status != 200:
+                return None
+            raw = response.read(16 * 1024)
+    except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError, ClientConfigError):
+        return None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(payload, dict) or not payload.get("oidc_enabled"):
+        return None
+    raw_idp = payload.get("idp_origin")
+    if not isinstance(raw_idp, str) or not raw_idp.strip():
+        return None
+    try:
+        validated_idp = validate_server_url(raw_idp)
+    except ClientConfigError:
+        return None
+    idp_parts = urlsplit(validated_idp)
+    return f"https://{idp_parts.netloc.lower()}"
+
+
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     data = dict(pairs)
     if len(data) != len(pairs):

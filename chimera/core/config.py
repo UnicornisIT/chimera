@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path, PureWindowsPath
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from dotenv import dotenv_values
@@ -37,6 +38,17 @@ class ConfigError(RuntimeError):
 class AppMode(StrEnum):
     SERVER = "server"
     DESKTOP_LOCAL = "desktop-local"
+
+
+class OidcAuthMode(StrEnum):
+    LOCAL = "local"
+    HYBRID = "hybrid"
+    OIDC_REQUIRED = "oidc_required"
+
+
+_SECRET_PLACEHOLDERS = ("change-me", "changeme", "replace-with")
+_DEFAULT_OIDC_PROVIDER_NAME = "Корпоративный вход (SSO)"
+_DEFAULT_OIDC_SCOPES = "openid profile email"
 
 
 _TRUE = {"1", "true", "yes", "on", "да"}
@@ -202,6 +214,56 @@ def _database_url(raw: str, mode: AppMode, data_dir: Path) -> str:
     return url.render_as_string(hide_password=False)
 
 
+def _validate_https_url(
+    raw: str,
+    *,
+    name: str,
+    allow_trailing_slash: bool = True,
+    allow_query: bool = False,
+) -> str:
+    value = raw.strip()
+    if (
+        not value
+        or any(ord(char) < 32 or char.isspace() for char in value)
+        or "\\" in value
+        or "*" in value
+    ):
+        raise ConfigError(f"{name}: укажите корректный HTTPS-адрес без wildcard и пробелов")
+    if not allow_trailing_slash and value.endswith("/"):
+        raise ConfigError(f"{name}: адрес не должен заканчиваться символом '/'")
+    parts = urlsplit(value)
+    if parts.scheme.lower() != "https" or not parts.hostname:
+        raise ConfigError(f"{name}: требуется адрес по протоколу HTTPS")
+    if parts.username is not None or parts.password is not None:
+        raise ConfigError(f"{name}: не указывайте учётные данные в URL")
+    if parts.fragment or (parts.query and not allow_query):
+        raise ConfigError(f"{name}: параметры запроса и якорь запрещены")
+    try:
+        port = parts.port
+    except ValueError:
+        raise ConfigError(f"{name}: некорректный порт") from None
+    if port is not None and not 1 <= port <= 65535:
+        raise ConfigError(f"{name}: порт должен быть в диапазоне 1–65535")
+    return value
+
+
+def _parse_username_list(raw: str | None) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    result: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(","):
+        login = part.strip().lower()
+        if not login:
+            continue
+        if any(ord(char) < 32 or char.isspace() for char in login):
+            raise ConfigError("BREAK_GLASS_ALLOWED_USERNAMES: недопустимое имя пользователя")
+        if login not in seen:
+            seen.add(login)
+            result.append(login)
+    return tuple(result)
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     mode: AppMode
@@ -229,6 +291,21 @@ class Settings:
     debug: bool
     testing: bool = False
     test_postgres_dir: Path | None = None
+    oidc_auth_mode: OidcAuthMode = OidcAuthMode.LOCAL
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: str | None = field(default=None, repr=False)
+    oidc_redirect_uri: str | None = None
+    oidc_post_logout_redirect_uri: str | None = None
+    oidc_scopes: str = _DEFAULT_OIDC_SCOPES
+    oidc_ca_bundle: Path | None = None
+    oidc_provider_name: str = _DEFAULT_OIDC_PROVIDER_NAME
+    oidc_http_timeout: int = 10
+    oidc_state_ttl_seconds: int = 600
+    oidc_clock_skew_seconds: int = 60
+    oidc_backchannel_logout_enabled: bool = False
+    break_glass_enabled: bool = False
+    break_glass_allowed_usernames: tuple[str, ...] = ()
 
     @property
     def is_sqlite(self) -> bool:
@@ -237,6 +314,13 @@ class Settings:
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def oidc_enabled(self) -> bool:
+        return self.mode is AppMode.SERVER and self.oidc_auth_mode in {
+            OidcAuthMode.HYBRID,
+            OidcAuthMode.OIDC_REQUIRED,
+        }
 
 
 def _read_env(env: Mapping[str, str] | None, env_file: Path | None) -> dict[str, str]:
@@ -280,6 +364,8 @@ def validate_settings(settings: Settings, *, require_secrets: bool = True) -> Se
     """Проверяет в том числе настройки, созданные Python-кодом."""
     if not isinstance(settings.mode, AppMode):
         raise ConfigError("CHIMERA_MODE должен быть 'server' или 'desktop-local'")
+    if not isinstance(settings.oidc_auth_mode, OidcAuthMode):
+        raise ConfigError("OIDC_AUTH_MODE должен быть 'local', 'hybrid' или 'oidc_required'")
     if type(settings.port) is not int or not 1 <= settings.port <= 65535:
         raise ConfigError("APP_PORT: допустимый диапазон 1–65535")
     for name, value in (
@@ -287,6 +373,8 @@ def validate_settings(settings: Settings, *, require_secrets: bool = True) -> Se
         ("SESSION_COOKIE_SECURE", settings.session_cookie_secure),
         ("ENABLE_HSTS", settings.enable_hsts),
         ("CHIMERA_TESTING", settings.testing),
+        ("OIDC_BACKCHANNEL_LOGOUT_ENABLED", settings.oidc_backchannel_logout_enabled),
+        ("BREAK_GLASS_ENABLED", settings.break_glass_enabled),
     ):
         if type(value) is not bool:
             raise ConfigError(f"{name}: ожидалось логическое значение")
@@ -310,6 +398,10 @@ def validate_settings(settings: Settings, *, require_secrets: bool = True) -> Se
     if desktop:
         if settings.test_postgres_dir is not None:
             raise ConfigError("Проверка тестового кластера предназначена для PostgreSQL")
+        if settings.oidc_auth_mode is not OidcAuthMode.LOCAL:
+            raise ConfigError("OIDC_AUTH_MODE недоступен в режиме desktop-local")
+        if settings.break_glass_enabled:
+            raise ConfigError("BREAK_GLASS_ENABLED недоступен в режиме desktop-local")
     else:
         if settings.testing != (settings.test_postgres_dir is not None):
             raise ConfigError("Для тестового Server требуется выделенный кластер PostgreSQL")
@@ -367,7 +459,92 @@ def validate_settings(settings: Settings, *, require_secrets: bool = True) -> Se
             raise ConfigError("Не удалось подтвердить каталог выделенного кластера PostgreSQL")
         settings = replace(settings, test_postgres_dir=cluster)
     _check_secrets(settings, required=require_secrets)
+    if not desktop:
+        settings = _validate_oidc_and_break_glass(settings)
     return settings
+
+
+def _validate_oidc_and_break_glass(settings: Settings) -> Settings:
+    if settings.break_glass_enabled:
+        normalized_allowed = tuple(
+            login.strip().lower() for login in settings.break_glass_allowed_usernames
+        )
+        if not normalized_allowed or any(
+            not login or any(ord(char) < 32 or char.isspace() for char in login)
+            for login in normalized_allowed
+        ):
+            raise ConfigError(
+                "BREAK_GLASS_ALLOWED_USERNAMES: укажите минимум одного суперадминистратора"
+            )
+        settings = replace(settings, break_glass_allowed_usernames=normalized_allowed)
+
+    if settings.oidc_auth_mode is OidcAuthMode.LOCAL:
+        return settings
+
+    issuer = _validate_https_url(
+        settings.oidc_issuer or "", name="OIDC_ISSUER", allow_trailing_slash=False
+    )
+    client_id = (settings.oidc_client_id or "").strip()
+    if not client_id or not client_id.isprintable() or any(c.isspace() for c in client_id):
+        raise ConfigError("OIDC_CLIENT_ID: задайте идентификатор клиента без пробелов")
+    client_secret = (settings.oidc_client_secret or "").strip()
+    if (
+        len(client_secret) < 16
+        or not client_secret.isprintable()
+        or any(marker in client_secret.casefold() for marker in _SECRET_PLACEHOLDERS)
+    ):
+        raise ConfigError(
+            "OIDC_CLIENT_SECRET: задайте секрет клиента длиной от 16 символов без заглушек"
+        )
+    redirect_uri = _validate_https_url(settings.oidc_redirect_uri or "", name="OIDC_REDIRECT_URI")
+    if not urlsplit(redirect_uri).path.endswith("/auth/oidc/callback"):
+        raise ConfigError("OIDC_REDIRECT_URI: путь должен оканчиваться на /auth/oidc/callback")
+
+    post_logout_uri: str | None = None
+    if settings.oidc_post_logout_redirect_uri:
+        post_logout_uri = _validate_https_url(
+            settings.oidc_post_logout_redirect_uri,
+            name="OIDC_POST_LOGOUT_REDIRECT_URI",
+            allow_query=True,
+        )
+
+    scopes = " ".join((settings.oidc_scopes or "").split())
+    if "openid" not in scopes.split():
+        raise ConfigError("OIDC_SCOPES: область 'openid' обязательна")
+
+    provider_name = (settings.oidc_provider_name or "").strip()[:80] or _DEFAULT_OIDC_PROVIDER_NAME
+
+    if type(settings.oidc_http_timeout) is not int or not 2 <= settings.oidc_http_timeout <= 60:
+        raise ConfigError("OIDC_HTTP_TIMEOUT: допустимый диапазон 2–60 секунд")
+    if (
+        type(settings.oidc_state_ttl_seconds) is not int
+        or not 60 <= settings.oidc_state_ttl_seconds <= 600
+    ):
+        raise ConfigError("OIDC_STATE_TTL_SECONDS: допустимый диапазон 60–600 секунд")
+    if (
+        type(settings.oidc_clock_skew_seconds) is not int
+        or not 0 <= settings.oidc_clock_skew_seconds <= 60
+    ):
+        raise ConfigError("OIDC_CLOCK_SKEW_SECONDS: допустимый диапазон 0–60 секунд")
+
+    ca_bundle: Path | None = settings.oidc_ca_bundle
+    if ca_bundle is not None:
+        resolved_ca = _path(str(ca_bundle), ca_bundle, _directory_base(), name="OIDC_CA_BUNDLE")
+        if not resolved_ca.is_file() or not os.access(resolved_ca, os.R_OK):
+            raise ConfigError("OIDC_CA_BUNDLE: файл сертификата CA не найден или недоступен")
+        ca_bundle = resolved_ca
+
+    return replace(
+        settings,
+        oidc_issuer=issuer,
+        oidc_client_id=client_id,
+        oidc_client_secret=client_secret,
+        oidc_redirect_uri=redirect_uri,
+        oidc_post_logout_redirect_uri=post_logout_uri,
+        oidc_scopes=scopes,
+        oidc_ca_bundle=ca_bundle,
+        oidc_provider_name=provider_name,
+    )
 
 
 def _read_local_key(path: Path) -> str | None:
@@ -439,6 +616,23 @@ def load_settings(
     if org_type not in {"university", "college"}:
         raise ConfigError("CHIMERA_DEFAULT_ORG_TYPE должен быть 'university' или 'college'")
 
+    try:
+        oidc_auth_mode = OidcAuthMode(
+            (get("OIDC_AUTH_MODE") or OidcAuthMode.LOCAL.value).strip().lower()
+        )
+    except ValueError:
+        raise ConfigError(
+            "OIDC_AUTH_MODE должен быть 'local', 'hybrid' или 'oidc_required'"
+        ) from None
+
+    break_glass_enabled = _bool(get("BREAK_GLASS_ENABLED"), False, name="BREAK_GLASS_ENABLED")
+    oidc_ca_raw = (get("OIDC_CA_BUNDLE") or "").strip() if not desktop else ""
+    oidc_ca_bundle = (
+        _path(oidc_ca_raw, base_dir / oidc_ca_raw, base_dir, name="OIDC_CA_BUNDLE")
+        if oidc_ca_raw
+        else None
+    )
+
     settings = Settings(
         mode=mode,
         database_url=(get("DATABASE_URL") or "").strip(),
@@ -475,6 +669,57 @@ def load_settings(
         debug=_bool(get("APP_DEBUG"), False, name="APP_DEBUG"),
         testing=testing,
         test_postgres_dir=test_postgres_dir,
+        oidc_auth_mode=oidc_auth_mode,
+        oidc_issuer=((get("OIDC_ISSUER") or "").strip() or None) if not desktop else None,
+        oidc_client_id=((get("OIDC_CLIENT_ID") or "").strip() or None) if not desktop else None,
+        oidc_client_secret=(
+            ((get("OIDC_CLIENT_SECRET") or "").strip() or None) if not desktop else None
+        ),
+        oidc_redirect_uri=(
+            ((get("OIDC_REDIRECT_URI") or "").strip() or None) if not desktop else None
+        ),
+        oidc_post_logout_redirect_uri=(
+            ((get("OIDC_POST_LOGOUT_REDIRECT_URI") or "").strip() or None) if not desktop else None
+        ),
+        oidc_scopes=(
+            ((get("OIDC_SCOPES") or _DEFAULT_OIDC_SCOPES).strip())
+            if not desktop
+            else _DEFAULT_OIDC_SCOPES
+        ),
+        oidc_ca_bundle=oidc_ca_bundle,
+        oidc_provider_name=(
+            ((get("OIDC_PROVIDER_NAME") or _DEFAULT_OIDC_PROVIDER_NAME).strip())
+            if not desktop
+            else _DEFAULT_OIDC_PROVIDER_NAME
+        ),
+        oidc_http_timeout=(
+            _int(get("OIDC_HTTP_TIMEOUT"), 10, name="OIDC_HTTP_TIMEOUT", minimum=1)
+            if not desktop
+            else 10
+        ),
+        oidc_state_ttl_seconds=(
+            _int(get("OIDC_STATE_TTL_SECONDS"), 600, name="OIDC_STATE_TTL_SECONDS", minimum=1)
+            if not desktop
+            else 600
+        ),
+        oidc_clock_skew_seconds=(
+            _int(get("OIDC_CLOCK_SKEW_SECONDS"), 60, name="OIDC_CLOCK_SKEW_SECONDS", minimum=0)
+            if not desktop
+            else 60
+        ),
+        oidc_backchannel_logout_enabled=(
+            _bool(
+                get("OIDC_BACKCHANNEL_LOGOUT_ENABLED"),
+                False,
+                name="OIDC_BACKCHANNEL_LOGOUT_ENABLED",
+            )
+            if not desktop
+            else False
+        ),
+        break_glass_enabled=break_glass_enabled,
+        break_glass_allowed_usernames=(
+            _parse_username_list(get("BREAK_GLASS_ALLOWED_USERNAMES")) if not desktop else ()
+        ),
     )
     local_keys = desktop and require_secrets
     settings = validate_settings(settings, require_secrets=require_secrets and not local_keys)

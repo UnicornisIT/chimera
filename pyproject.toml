@@ -28,6 +28,8 @@ dependencies = [
     "psycopg[binary]>=3.2,<4.0",
     "cryptography>=50.0.2,<52.0",
     "python-dotenv>=1.0",
+    "Authlib>=1.6,<2.0",
+    "requests>=2.32,<3.0",
 ]
 
 [project.urls]
@@ -98,6 +100,10 @@ check_untyped_defs = true
 [[tool.mypy.overrides]]
 module = ["chimera.core.*", "chimera.services.*"]
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["authlib", "authlib.*", "requests", "requests.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

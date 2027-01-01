@@ -37,6 +37,7 @@ assert Path(chimera.__file__).resolve().is_relative_to(site)
 assert MIGRATIONS_DIR == site / "chimera" / "migrations"
 script = ScriptDirectory.from_config(alembic_config("sqlite:///unused.db"))
 assert script.get_revision("0001") is not None
+assert script.get_revision("0002") is not None
 head = script.get_current_head()
 assert head is not None
 print("Пакет:", chimera.__file__)
@@ -221,6 +222,7 @@ def build_artifacts(work: Path) -> tuple[Path, Path, Path]:
         MIGRATIONS + "env.py",
         MIGRATIONS + "script.py.mako",
         MIGRATIONS + "versions/20261025_0001_initial_schema.py",
+        MIGRATIONS + "versions/20270101_0002_oidc_identities.py",
     } <= expected.keys()
     with tarfile.open(sdist) as archive:
         source = {}
@@ -284,7 +286,13 @@ def verify_sqlite(python: list[str], cwd: Path, env: dict[str, str], head: str) 
         tables = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
-        assert {"alembic_version", "organizations", "users", "memberships"} <= tables
+        assert {
+            "alembic_version",
+            "organizations",
+            "users",
+            "memberships",
+            "user_identities",
+        } <= tables
     run([*cli, "bootstrap", "--no-input"], cwd=cwd, env=env)
     with closing(sqlite3.connect(database)) as conn:
         assert conn.execute("SELECT username FROM users").fetchall() == [("wheeladmin",)]

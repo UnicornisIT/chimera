@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from chimera.core.db import Base, TimestampMixin, UTCDateTime, enum_column, utcnow
@@ -37,6 +37,7 @@ class User(TimestampMixin, Base):
     )
     is_superadmin: Mapped[bool] = mapped_column(Boolean, default=False)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
+    session_version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
     password_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
@@ -46,6 +47,12 @@ class User(TimestampMixin, Base):
         passive_deletes=True,
         foreign_keys="Membership.user_id",
     )
+    identities: Mapped[list[UserIdentity]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="UserIdentity.user_id",
+    )
 
     @property
     def is_active(self) -> bool:
@@ -53,6 +60,34 @@ class User(TimestampMixin, Base):
 
     def __repr__(self) -> str:
         return f"<User {self.id} {self.username!r}>"
+
+
+class UserIdentity(Base):
+    """Привязка локальной учётной записи к внешней идентичности OIDC (issuer, sub)."""
+
+    __tablename__ = "user_identities"
+    __table_args__ = (
+        UniqueConstraint("issuer", "subject"),
+        UniqueConstraint("user_id", "issuer"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    issuer: Mapped[str] = mapped_column(String(512))
+    subject: Mapped[str] = mapped_column(String(255))
+    preferred_username: Mapped[str | None] = mapped_column(String(150))
+    email_at_link: Mapped[str | None] = mapped_column(String(320))
+    linked_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    linked_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+    user: Mapped[User] = relationship(back_populates="identities", foreign_keys=[user_id])
+    linked_by: Mapped[User | None] = relationship(foreign_keys=[linked_by_user_id])
+
+    def __repr__(self) -> str:
+        return f"<UserIdentity {self.id} u={self.user_id} {self.issuer!r}>"
 
 
 class Membership(OrgScoped, TimestampMixin, Base):

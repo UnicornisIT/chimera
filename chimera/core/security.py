@@ -10,6 +10,8 @@ from typing import Any
 from werkzeug.security import check_password_hash, generate_password_hash
 
 PASSWORD_MIN_LENGTH = 10
+BREAK_GLASS_PASSWORD_MIN_LENGTH = 16
+OIDC_ONLY_PASSWORD_HASH = "!oidc-only"  # noqa: S105 - невалидируемый маркер, не пароль
 CSRF_SESSION_KEY = "_csrf_token"
 CSRF_FORM_FIELD = "csrf_token"
 CSRF_HEADER = "X-CSRF-Token"
@@ -36,8 +38,12 @@ def hash_password(password: str) -> str:
     return generate_password_hash(password)
 
 
+def is_oidc_only_password(password_hash: str) -> bool:
+    return bool(password_hash) and password_hash.startswith("!")
+
+
 def verify_password(password_hash: str, password: str) -> bool:
-    if not password_hash:
+    if not password_hash or password_hash.startswith("!"):
         return False
     return check_password_hash(password_hash, password)
 

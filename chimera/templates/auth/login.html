@@ -4,10 +4,37 @@
 {% block flashes %}{% endblock %}
 {% block content %}
 <div class="login-page">
+    {% set sso_url = url_for('auth.oidc_login', next=next_target) if next_target else url_for('auth.oidc_login') %}
+    {% if oidc_enabled and oidc_auth_mode == 'oidc_required' %}
+    <div class="login-card">
+        {{ login_wordmark(app_metadata.name) }}
+        <p class="login-subtitle">Рабочее место куратора учебных групп</p>
+        {% if request.args.get('logged_out') == '1' %}
+        <div class="flash-message success" role="status">Вы вышли из системы.</div>
+        {% endif %}
+        {{ flash_messages() }}
+        <div class="login-sso-block">
+            <a href="{{ sso_url }}" class="btn login-sso-btn">Войти через {{ oidc_provider_name }}</a>
+        </div>
+        <p class="login-links muted">{{ app_metadata.name }} {{ app_version }} · {{ app_metadata.developer_name }}</p>
+        <div class="login-desktop-mode" data-desktop-mode-panel hidden>
+            <p class="muted small">Режим: <strong data-desktop-mode-label>Работать на этом компьютере</strong></p>
+            <p class="muted small" data-desktop-server-row hidden>Сервер: <span data-desktop-server-url></span></p>
+            <button type="button" class="btn btn-secondary" data-change-desktop-mode>Изменить режим работы</button>
+            <p class="muted small" data-desktop-mode-status role="status"></p>
+        </div>
+    </div>
+    {% else %}
     <form method="post" class="login-card">
         {{ login_wordmark(app_metadata.name) }}
         <p class="login-subtitle">Рабочее место куратора учебных групп</p>
         {{ csrf_field() }}
+        {% if oidc_enabled %}
+        <div class="login-sso-block">
+            <a href="{{ sso_url }}" class="btn login-sso-btn">Войти через {{ oidc_provider_name }}</a>
+        </div>
+        <p class="login-divider muted small"><span>или по локальному паролю</span></p>
+        {% endif %}
         <div class="login-field form-field">
             <label for="username">Логин</label>
             <input type="text" id="username" name="username" value="{{ username }}" required autocomplete="username" autofocus>
@@ -17,8 +44,11 @@
             <input type="password" id="password" name="password" required autocomplete="current-password">
         </div>
         {{ flash_messages() }}
+        {% if request.args.get('logged_out') == '1' %}
+        <div class="flash-message success" role="status">Вы вышли из системы.</div>
+        {% endif %}
         <div class="login-actions">
-            <button type="submit" class="btn">Войти</button>
+            <button type="submit" class="btn{{ ' btn-secondary' if oidc_enabled else '' }}">Войти</button>
             <a href="{{ url_for('auth.register') }}" class="btn btn-secondary">Регистрация</a>
         </div>
         <p class="login-links muted">{{ app_metadata.name }} {{ app_version }} · {{ app_metadata.developer_name }}</p>
@@ -29,5 +59,6 @@
             <p class="muted small" data-desktop-mode-status role="status"></p>
         </div>
     </form>
+    {% endif %}
 </div>
 {% endblock %}

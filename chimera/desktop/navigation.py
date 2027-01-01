@@ -146,12 +146,16 @@ class NavigationPolicy:
         ui_origin: tuple[str, str],
         app_origin: tuple[str, str] | None = None,
         app_path_prefix: str = "",
+        idp_origin: tuple[str, str] | None = None,
     ) -> None:
         self._ui_origin = (ui_origin[0].lower(), ui_origin[1].lower())
         self._app_origin: tuple[str, str] | None = (
             (app_origin[0].lower(), app_origin[1].lower()) if app_origin is not None else None
         )
         self._app_path_prefix = app_path_prefix.rstrip("/")
+        self._idp_origin: tuple[str, str] | None = (
+            (idp_origin[0].lower(), idp_origin[1].lower()) if idp_origin is not None else None
+        )
 
     @property
     def ui_origin(self) -> tuple[str, str]:
@@ -165,10 +169,23 @@ class NavigationPolicy:
     def app_path_prefix(self) -> str:
         return self._app_path_prefix
 
+    @property
+    def idp_origin(self) -> tuple[str, str] | None:
+        return self._idp_origin
+
+    def set_idp_url(self, target_url: str | None) -> None:
+        if not target_url:
+            self._idp_origin = None
+            return
+        normalized = validate_server_url(target_url)
+        parts = urlsplit(normalized)
+        self._idp_origin = (parts.scheme.lower(), parts.netloc.lower())
+
     def set_app_url(self, target_url: str | None) -> None:
         if not target_url:
             self._app_origin = None
             self._app_path_prefix = ""
+            self._idp_origin = None
             return
         parsed = _normalized_origin_and_path(target_url)
         if parsed is None:
@@ -182,11 +199,13 @@ class NavigationPolicy:
                 )
             self._app_origin = (scheme, netloc)
             self._app_path_prefix = ""
+            self._idp_origin = None
             return
         normalized = validate_server_url(target_url)
         server_parts = urlsplit(normalized)
         self._app_origin = (scheme, netloc)
         self._app_path_prefix = server_parts.path.rstrip("/")
+        self._idp_origin = None
 
     def evaluate(self, raw_url: str) -> NavigationDecision:
         if not isinstance(raw_url, str):
@@ -212,6 +231,14 @@ class NavigationPolicy:
                 ):
                     return NavigationDecision(NavigationAction.ALLOW_IN_APP, cleaned)
                 return NavigationDecision(NavigationAction.BLOCK, "", _BLOCKED_REASON)
+            if (
+                self._idp_origin is not None
+                and self._app_origin is not None
+                and self._app_origin[0] == "https"
+                and scheme == "https"
+                and (scheme, netloc) == self._idp_origin
+            ):
+                return NavigationDecision(NavigationAction.ALLOW_IN_APP, cleaned)
 
         try:
             trusted = validate_external_url(cleaned)

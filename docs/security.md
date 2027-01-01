@@ -15,13 +15,17 @@ Chimera обрабатывает персональные данные студ�
 - Смена пароля завершает остальные сессии пользователя.
 - Сессионная cookie: `HttpOnly`, `SameSite=Lax`, `Secure` в режиме сервера.
 
-## Архитектура единого входа (OIDC SSO, ADR-0002)
+## Архитектура и реализация единого входа (OIDC SSO, ADR-0002)
 
-Архитектурное решение по общему входу OpenID Connect для **серверной** Chimera
-и **серверной** Manticore принято в
-[ADR-0002](adr/ADR-0002-oidc-sso-server-manticore.md); реализация запланирована
-на Этапы 20–23. На текущем этапе действующая авторизация не изменена;
-автономный режим Desktop Local остаётся полностью независимым от внешнего IdP.
+Для **серверной** Chimera (`CHIMERA_MODE=server`) реализована интеграция OpenID Connect
+по стандарту OIDC Discovery (Authorization Code + `PKCE S256`, проверка подписи JWKS
+`RS256`/`ES256`/`PS256`, строгая привязка по `(issuer, sub)`, `RP-Initiated Logout`,
+опциональный `Back-Channel Logout`, политика Break-Glass).
+Подробная конфигурация и план отката описаны в
+[docs/oidc-server-chimera.md](oidc-server-chimera.md) и
+[ADR-0002](adr/ADR-0002-oidc-sso-server-manticore.md).
+Автономный режим Desktop Local (`CHIMERA_MODE=desktop-local`) полностью изолирован
+и работает без сети и без IdP.
 
 ## Защита веб-интерфейса
 

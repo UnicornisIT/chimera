@@ -145,6 +145,8 @@ def backup_delete(name: str) -> Any:
 def diagnostics() -> Any:
     settings = current_app.extensions["chimera.settings"]
     buffer = current_app.extensions["chimera.diagnostics"]
+    oidc_client = current_app.extensions.get("chimera.oidc")
+    oidc_ok = oidc_client.check_health() if oidc_client is not None else None
     raw_level = text_arg("level", 16).upper()
     selected_level = raw_level if raw_level in diagnostics_service.VALID_LEVELS else ""
     snapshot = diagnostics_service.get_snapshot(
@@ -153,6 +155,7 @@ def diagnostics() -> Any:
         settings,
         buffer,
         level=selected_level or None,
+        oidc_ok=oidc_ok,
     )
     return render_template(
         "admin/diagnostics.html",
@@ -166,6 +169,8 @@ def diagnostics() -> Any:
 def diagnostics_export() -> Any:
     settings = current_app.extensions["chimera.settings"]
     buffer = current_app.extensions["chimera.diagnostics"]
+    oidc_client = current_app.extensions.get("chimera.oidc")
+    oidc_ok = oidc_client.check_health() if oidc_client is not None else None
     current = ctx()
     raw_level = text_arg("level", 16).upper()
     selected_level = raw_level if raw_level in diagnostics_service.VALID_LEVELS else ""
@@ -175,6 +180,7 @@ def diagnostics_export() -> Any:
         settings,
         buffer,
         level=selected_level or None,
+        oidc_ok=oidc_ok,
     )
     from chimera.core import audit as audit_core
 

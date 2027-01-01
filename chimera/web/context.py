@@ -25,6 +25,8 @@ SESSION_USER = "user_id"
 SESSION_ORG = "organization_id"
 SESSION_ACT_AS = "act_as"
 SESSION_AUTH_VERSION = "auth_version"
+SESSION_AUTH_METHOD = "auth_method"
+SESSION_OIDC_FLOW = "oidc_flow"
 
 # Эти страницы доступны до обязательной смены пароля.
 PASSWORD_CHANGE_ALLOWED = frozenset({"auth.change_password", "auth.logout", "static"})
@@ -67,16 +69,17 @@ def client_ip() -> str | None:
 
 
 def _auth_version(user: User) -> str:
-    # Смена пароля делает недействительными прочие сессии пользователя.
+    # Смена пароля, блокировка или отзыв сессии делают недействительными прочие сессии.
     stamp = user.password_changed_at.isoformat() if user.password_changed_at else ""
-    return f"{user.id}:{stamp}"
+    return f"{user.id}:{user.session_version}:{stamp}"
 
 
-def login_user(user: User) -> None:
+def login_user(user: User, *, auth_method: str = "local") -> None:
     session.clear()
     session.permanent = True
     session[SESSION_USER] = user.id
     session[SESSION_AUTH_VERSION] = _auth_version(user)
+    session[SESSION_AUTH_METHOD] = auth_method
 
 
 def refresh_auth_version(user: User) -> None:

@@ -27,6 +27,11 @@
         </form>
     </div>
     {% endif %}
+    {% if authenticated and break_glass_active and ctx.is_superadmin %}
+    <div class="break-glass-banner" role="alert">
+        <span>Включён режим аварийного входа (Break-Glass). После завершения работ отключите BREAK_GLASS_ENABLED и обновите аварийный пароль.</span>
+    </div>
+    {% endif %}
     <div class="container">
         {% if authenticated %}
         {% include "_navigation.html" %}
@@ -62,7 +67,9 @@
                     <nav class="user-menu-links" id="account-links" aria-label="Действия с учётной записью">
                         <a href="{{ url_for('auth.profile') }}"{% if endpoint == 'auth.profile' %} aria-current="page"{% endif %}>Профиль</a>
                         <a href="{{ url_for('main.about') }}"{% if endpoint == 'main.about' %} aria-current="page"{% endif %}>О приложении</a>
+                        {% if not is_oidc_only_user %}
                         <a href="{{ url_for('auth.change_password') }}"{% if endpoint == 'auth.change_password' %} aria-current="page"{% endif %}>Сменить пароль</a>
+                        {% endif %}
                         <form method="post" action="{{ url_for('auth.logout') }}">
                             {{ csrf_field() }}
                             <button type="submit" class="btn btn-secondary">Выйти</button>

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from flask import flash, redirect, render_template, request, session, url_for
+from flask import current_app, flash, redirect, render_template, request, session, url_for
 
 from chimera.core.context import FieldErrors, ServiceError
 from chimera.core.permissions import ACTABLE_ROLES, ROLE_DESCRIPTIONS, Permission, Role
+from chimera.core.security import is_oidc_only_password
 from chimera.services import impersonation
+from chimera.services import oidc as oidc_service
 from chimera.services import organizations as org_service
 from chimera.services import users as users_service
 from chimera.web.admin import bp
@@ -62,6 +64,8 @@ def user_new() -> Any:
             password=request.form.get("password", ""),
             role=request.form.get("role", ""),
             division_id=form_int("division_id"),
+            oidc_only=current_app.extensions["chimera.settings"].oidc_enabled
+            and form_bool("oidc_only"),
         )
         try:
             users_service.create_member(current, data)
@@ -73,7 +77,12 @@ def user_new() -> Any:
                 flash(str(exc), "error")
         else:
             db().commit()
-            flash("Пользователь добавлен. При первом входе он сменит пароль.", "success")
+            msg = (
+                "Пользователь добавлен. Привяжите его внешнюю учётную запись (OIDC)."
+                if data.oidc_only
+                else "Пользователь добавлен. При первом входе он сменит пароль."
+            )
+            flash(msg, "success")
             return redirect(url_for("admin.users"))
     return render_template(
         "admin/user_new.html",
@@ -112,6 +121,7 @@ def user_edit(membership_id: int) -> Any:
             db().commit()
             flash("Изменения сохранены.", "success")
             return redirect(url_for("admin.users"))
+    settings = current_app.extensions["chimera.settings"]
     return render_template(
         "admin/user_edit.html",
         membership=membership,
@@ -119,9 +129,71 @@ def user_edit(membership_id: int) -> Any:
         errors=errors,
         selected_division=form_int("division_id"),
         can_manage_account=users_service.can_manage_account(current, membership),
+        identities=oidc_service.list_identities(current, membership_id),
+        default_oidc_issuer=settings.oidc_issuer if settings.oidc_enabled else "",
+        is_target_oidc_only=is_oidc_only_password(membership.user.password_hash),
         roles=list(Role),
         divisions=org_service.list_divisions(current, include_inactive=False),
     )
+
+
+@bp.post("/users/<int:membership_id>/status")
+@permission_required(Permission.USERS_MANAGE)
+def user_set_status(membership_id: int) -> Any:
+    require_confirmation()
+    active = form_bool("active")
+    try:
+        users_service.set_user_status(ctx(), membership_id, active=active)
+    except ServiceError as exc:
+        db().rollback()
+        flash(str(exc), "error")
+    else:
+        db().commit()
+        flash(
+            "Учётная запись включена." if active else "Учётная запись отключена, сессии завершены.",
+            "success",
+        )
+    return redirect(url_for("admin.user_edit", membership_id=membership_id))
+
+
+@bp.post("/users/<int:membership_id>/identities/link")
+@permission_required(Permission.USERS_MANAGE)
+def user_link_identity(membership_id: int) -> Any:
+    try:
+        oidc_service.link_identity(
+            ctx(),
+            membership_id,
+            issuer=request.form.get("issuer", ""),
+            subject=request.form.get("subject", ""),
+            preferred_username=request.form.get("preferred_username"),
+            email_at_link=request.form.get("email_at_link"),
+        )
+    except FieldErrors as exc:
+        db().rollback()
+        flash(" ".join(exc.errors.values()), "error")
+    except ServiceError as exc:
+        db().rollback()
+        flash(str(exc), "error")
+    else:
+        db().commit()
+        flash("Внешняя учётная запись привязана.", "success")
+    return redirect(url_for("admin.user_edit", membership_id=membership_id))
+
+
+@bp.post("/users/<int:membership_id>/identities/unlink")
+@permission_required(Permission.USERS_MANAGE)
+def user_unlink_identity(membership_id: int) -> Any:
+    require_confirmation()
+    identity_id = form_int("identity_id") or 0
+    try:
+        oidc_service.unlink_identity(ctx(), membership_id, identity_id)
+    except ServiceError as exc:
+        db().rollback()
+        flash(str(exc), "error")
+    else:
+        db().commit()
+        flash("Привязка удалена, активные сессии пользователя завершены.", "success")
+    return redirect(url_for("admin.user_edit", membership_id=membership_id))
 
 
 @bp.post("/users/<int:membership_id>/password")

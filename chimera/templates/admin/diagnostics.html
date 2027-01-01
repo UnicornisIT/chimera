@@ -53,6 +53,29 @@
             </dd>
         </div>
         <div>
+            <dt>Единый вход (OIDC)</dt>
+            <dd>
+                {{ snapshot.oidc_auth_mode }}
+                {% if snapshot.oidc_status == 'доступен' %}
+                <span class="badge badge-success">доступен</span>
+                {% elif snapshot.oidc_status == 'недоступен' %}
+                <span class="badge badge-danger">недоступен</span>
+                {% else %}
+                <span class="badge">{{ snapshot.oidc_status }}</span>
+                {% endif %}
+            </dd>
+        </div>
+        <div>
+            <dt>Аварийный вход (Break-Glass)</dt>
+            <dd>
+                {% if snapshot.break_glass_enabled %}
+                <span class="badge badge-warning">включён</span>
+                {% else %}
+                <span class="badge">выключен</span>
+                {% endif %}
+            </dd>
+        </div>
+        <div>
             <dt>Внешняя отправка</dt>
             <dd>Телеметрия и отправка журналов во внешние сервисы отключены</dd>
         </div>
