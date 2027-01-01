@@ -8,7 +8,7 @@ Push и merge в `main` не выполнялись.
 
 ## Что подготовлено
 
-1. **Архитектурное решение [docs/adr/ADR-0002-oidc-sso-server-manticore.md](../../adr/ADR-0002-oidc-sso-server-manticore.md)** (статус: *Предложено — ожидает утверждения архитектуры владельцем до начала реализации*):
+1. **Архитектурное решение [docs/adr/ADR-0002-oidc-sso-server-manticore.md](../../adr/ADR-0002-oidc-sso-server-manticore.md)** (статус: *Принято — реализация запланирована на Этапы 20–23*):
    - Строгая матрица границ применимости для 4 режимов: **Chimera Server** (общий OIDC SSO), **Chimera Desktop Local** (полностью автономная локальная SQLite на `127.0.0.1`, без IdP), **Manticore Server** (независимый OIDC-клиент того же IdP) и **Manticore Desktop Local / offline fallback** (без общего SSO до отдельного решения).
    - Фактический аудит действующей авторизации обоих приложений по проверенным исходникам (`app.py`, `routes/auth.py`, `routes/admin.py`, `config.py`, `db/migrations.py`, `db_safety.py`, `desktop/windows_client.py` в Manticore; `chimera/models/user.py`, `chimera/services/auth.py`, `chimera/services/users.py`, `chimera/web/auth.py`, `chimera/web/context.py`, `chimera/web/__init__.py`, `chimera/core/security.py`, `chimera/desktop/navigation.py` в Chimera) с фиксацией конкретных пробелов для Этапов 21 и 22.
    - Сравнение IdP для локальной сети и обоснование рекомендации **Keycloak 26.x (Quarkus)** с отдельной БД PostgreSQL 16 (и защитой от vendor lock-in через стандартный OIDC Discovery).
@@ -16,7 +16,7 @@ Push и merge в `main` не выполнялись.
    - Проект flow **Authorization Code + PKCE (`S256`)** с одноразовыми `state`/`nonce` (TTL ≤ 600 с), строгими HTTPS `redirect_uri`, раздельными cookies (`chimera_session` vs `manticore_session`, `HttpOnly`, `Secure`, `SameSite=Lax`, без общего `Domain`), рекомендуемой библиотекой `Authlib >=1.6,<2.0`, учётом CSP `form-action 'self'` и политикой `NavigationPolicy` для Windows Desktop Remote (WebView2).
    - Разделение ролей приложений, отказ fail-closed для несвязанных аккаунтов, безопасный `POST /logout` + RP-Initiated Logout, немедленный отзыв доступа (`session_version` и рекомендация Back-Channel Logout).
    - Поведение при отказе IdP, строгая политика аварийного входа (**Break-Glass** выключен по умолчанию), план резервного копирования и DR с сохранением `sub` в `pg_dump -Fc keycloak`.
-   - Открытые решения (5 пунктов) для утверждения владельцем до старта Этапа 20.
+   - Зафиксированы 5 утверждённых решений по итогам приёмки ADR (Keycloak 26.x, тестовые DNS/CA, окно `hybrid` 2–4 недели, хранение Break-Glass у системного администратора учреждения, сохранение локального режима Manticore Desktop без общего SSO).
 
 2. **Матрица миграции [docs/planning/stage-19/MIGRATION_MATRIX.md](MIGRATION_MATRIX.md)**:
    - Сопоставление схем `users` в Manticore SQLite (`v6`, без `email`) и Chimera PostgreSQL (`0001`, nullable неуникальный `email`, `memberships`).
@@ -30,7 +30,7 @@ Push и merge в `main` не выполнялись.
    - `REQ-23-01`..`REQ-23-05` (критерии сквозной приёмки SSO, Этап 23).
 
 4. **Перекрёстные ссылки**:
-   - Обновлены `docs/project-structure.md` и `docs/security.md` (явно помечено, что ADR-0002 — проект на утверждении, текущая авторизация не менялась).
+   - Обновлены `docs/project-structure.md` и `docs/security.md` (зафиксирован принятый статус ADR-0002; текущая авторизация на Этапе 19 не менялась).
 
 ## Выполненные проверки (PASS / FAIL)
 
@@ -49,6 +49,7 @@ Push и merge в `main` не выполнялись.
 | Отдельный прогон 7 NTFS/ACL тестов вне песочницы (`tests/test_dev_test_env.py`, `tests/test_local_profile.py`) | **PASS** | 7 passed, 44 deselected in 27.03s |
 | `.venv\Scripts\pytest.exe --chimera-postgres -q` (локальный PostgreSQL 16.16) | **PASS** | 541 passed, 1 skipped (`CHIMERA_STAGE02_TEST_POSTGRES=1`) in 676.34s |
 | `CHIMERA_STAGE02_TEST_POSTGRES=1 .venv\Scripts\pytest.exe -q tests/test_dev_test_env.py` (локальный PostgreSQL 16.16) | **PASS** | 11 passed in 49.17s; порты `55432`/`55439` свободны, `.chimera-test-envs` отсутствует |
+| Автоматический аудит согласованности ADR-0002, ссылок и инвариантов | **PASS** | 30/30 checks passed (0 битых ссылок, 0 атрибуции, пустой diff кода и Manticore, 5/5 утверждённых решений, 4/4 пунктов приёмки, чистая Mermaid-диаграмма) |
 
 Итого по всем выполненным локальным тестам: SQLite — **534 passed, 0 failed, 8 skipped**; локальный PostgreSQL 16.16 — **541 passed, 0 failed, 1 skipped** + **11 passed, 0 failed** (`test_dev_test_env.py`, все **542** уникальных теста зелёные).
 
@@ -57,16 +58,16 @@ Push и merge в `main` не выполнялись.
 - **NOT TESTED:** Развёртывание и живой E2E-тест Keycloak / HTTPS / OIDC callback / Windows WebView2 Remote (выходят за пределы Этапа 19; запланированы на Этапы 20–23 после утверждения ADR-0002).
 - **NOT TESTED:** Регрессионный прогон `pytest` в репозитории `manticore` (код Manticore на Этапе 19 не изменялся; полный регрессионный прогон потребуется на Этапе 22).
 
-## Инструкция ручной приёмки ADR владельцем
+## Итог приёмки ADR
 
-Проверьте три подготовленных документа (`ADR-0002-oidc-sso-server-manticore.md`, `MIGRATION_MATRIX.md`, `STAGE_20_22_REQUIREMENTS.md`) по чек-листу этапа:
+Проверка трёх документов (`ADR-0002-oidc-sso-server-manticore.md`, `MIGRATION_MATRIX.md`, `STAGE_20_22_REQUIREMENTS.md`) по чек-листу этапа выполнена по поручению владельца:
 
-- [ ] Понятно, где хранится единая учётная запись (IdP, ключ `(issuer, sub)`), а где права Manticore (`users.role`, `approved`) и Chimera (`Membership`, `is_superadmin`).
-- [ ] Описаны безопасные действия при конфликте логина (`MIG-01`/`MIG-02`/`MIG-03`), отсутствии `email` (`MIG-06`) и общем `email` (`MIG-07`).
-- [ ] Есть сценарий немедленной блокировки сотрудника (IdP + локальный статус + `session_version`) и поведения при отказе IdP (fail-closed + выключенный по умолчанию Break-Glass; Desktop Local не затронут).
-- [ ] ADR-0002 явно ожидает утверждения архитектуры до реализации, содержит 5 открытых решений для подтверждения перед Этапом 20.
+- [x] Понятно, где хранится единая учётная запись (IdP, ключ `(issuer, sub)`), а где права Manticore (`users.role`, `approved`) и Chimera (`Membership`, `is_superadmin`).
+- [x] Описаны безопасные действия при конфликте логина (`MIG-01`/`MIG-02`/`MIG-03`), отсутствии `email` (`MIG-06`) и общем `email` (`MIG-07`).
+- [x] Есть сценарий немедленной блокировки сотрудника (IdP + локальный статус + `session_version`) и поведения при отказе IdP (fail-closed + выключенный по умолчанию Break-Glass; Desktop Local не затронут).
+- [x] ADR-0002 принят по итогам приёмки; все 5 базовых решений зафиксированы перед Этапом 20.
 
-Дополнительно подтвердите:
+Дополнительно подтверждено:
 - `git diff 07eaed6 -- chimera/ desktop/ deploy/ tests/` пуст (код и миграции не затрагивались).
 - `git -C ..\manticore status --short` пуст (репозиторий Manticore не изменялся).
 
@@ -83,5 +84,5 @@ Push и merge в `main` не выполнялись.
 
 ## Риски и план отката
 
-- **Основной риск:** выбор IdP (Keycloak 26.x), схема внутренних DNS-имён/CA и длительность переходного окна `hybrid` требуют явного решения владельца до старта Этапа 20. Также на Этапе 21 потребуется отдельная проверка allowlist доверенного origin IdP в `chimera/desktop/navigation.py::NavigationPolicy` для Windows Remote.
+- **Основной риск:** на Этапе 20 потребуются боевые/тестовые параметры среды (Linux VM / Docker / внутренний CA) вне Git, а на Этапе 21 — отдельная проверка allowlist доверенного origin IdP в `chimera/desktop/navigation.py::NavigationPolicy` для Windows Remote.
 - **Откат:** удаление ветки `stage-19-oidc-sso-adr` или `git revert` коммита этапа. Изменений кода, конфигураций запуска и схемы БД нет (ревизия Alembic остаётся `0001`).

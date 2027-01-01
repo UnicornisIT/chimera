@@ -1,6 +1,6 @@
 # ADR-0002: Общий вход OpenID Connect (SSO) для серверной Chimera и Manticore
 
-- **Статус:** Предложено — ожидает утверждения архитектуры владельцем до начала реализации (Этапы 20–23)
+- **Статус:** Принято (реализация тестового IdP — Этап 20; серверная Chimera — Этап 21; Manticore — Этап 22; сквозной SSO — Этап 23)
 - **Дата:** 2027-01-01
 - **Область:** серверная Chimera (`CHIMERA_MODE=server`), Windows Desktop-клиент в режиме Remote, серверная Manticore (только контур авторизации)
 - **Проверенные ревизии анализа:** `UnicornisIT/chimera` (`07eaed6`, ревизия Alembic `0001`), `UnicornisIT/manticore` (`71f8c8e`, версия `0.1.5`, схема SQLite `v6`)
@@ -74,7 +74,7 @@
 | Dex | Базовый OIDC | Нет собственного каталога пользователей | ~30–60 МБ | Коннекторы | Только брокер, не решает задачу управления аккаунтами |
 | Pocket ID / Kanidm | Да | Минимальный / CLI-ориентированный | Низкое | Ограниченная | Pocket ID требует passkeys на всех ПК; Kanidm неудобен без CLI |
 
-### Решение (на утверждение владельца)
+### Утверждённое решение
 
 - **Рекомендуемый основной IdP:** **Keycloak 26.x (Quarkus)** в отдельном контейнере с **отдельной базой данных PostgreSQL 16** (`keycloak`), доступный в LAN по HTTPS (например, `https://idp.lan.example`) с сертификатом внутреннего CA.
 - **Защита от привязки к вендору (no vendor lock-in):** Chimera и Manticore интегрируются **исключительно** по стандартному протоколу OIDC (`/.well-known/openid-configuration`), без вызовов проприетарных Admin REST API Keycloak. При необходимости IdP может быть заменён на другой совместимый OIDC-провайдер путём смены конфигурации.
@@ -140,33 +140,33 @@ sequenceDiagram
     participant I as "IdP (Keycloak)"
     participant M as "Manticore Server"
 
-    U->>C: "GET /auth/oidc/login"
-    C->>C: "Создать state, nonce, PKCE verifier/challenge (TTL 10 мин)"
-    C-->>U: "302 GET /authorize (code_challenge S256, state, nonce)"
-    U->>I: "Аутентификация в IdP"
-    I-->>U: "302 GET /auth/oidc/callback?code=...&state=..."
-    U->>C: "GET /auth/oidc/callback (cookie chimera_session)"
-    C->>C: "Сверить и удалить state"
-    C->>I: "POST /token (code, client_secret, code_verifier)"
-    I-->>C: "id_token (JWT)"
-    C->>C: "Проверить подпись JWKS, iss, aud, azp, exp, nonce, sub"
-    C->>C: "Поиск (issuer, sub) в user_identities, проверка статуса и Membership"
-    C-->>U: "302 GET / (новая сессия Chimera + session_version)"
+    U->>C: GET /auth/oidc/login
+    C->>C: Создать state, nonce, PKCE verifier/challenge (TTL 10 мин)
+    C-->>U: 302 GET /authorize (code_challenge S256, state, nonce)
+    U->>I: Аутентификация в IdP
+    I-->>U: 302 GET /auth/oidc/callback?code=...&state=...
+    U->>C: GET /auth/oidc/callback (cookie chimera_session)
+    C->>C: Сверить и удалить state
+    C->>I: POST /token (code, client_secret, code_verifier)
+    I-->>C: id_token (JWT)
+    C->>C: Проверить подпись JWKS, iss, aud, azp, exp, nonce, sub
+    C->>C: Поиск (issuer, sub) в user_identities, проверка статуса и Membership
+    C-->>U: 302 GET / (новая сессия Chimera + session_version)
 
-    Note over U,M: "Повторное открытие Manticore в том же браузере"
-    U->>M: "GET /auth/oidc/login"
-    M-->>U: "302 GET /authorize (manticore-server, свой state/nonce/PKCE)"
-    U->>I: "Активная сессия IdP (без повторного пароля)"
-    I-->>U: "302 GET /auth/oidc/callback?code=...&state=..."
-    U->>M: "GET /auth/oidc/callback (cookie manticore_session)"
-    M->>I: "POST /token (code, manticore secret, code_verifier)"
-    M->>M: "Поиск (issuer, sub) в oidc_identities, проверка is_active и approved=1"
-    M-->>U: "302 GET / (независимая сессия и роль Manticore)"
+    Note over U,M: Повторное открытие Manticore в том же браузере
+    U->>M: GET /auth/oidc/login
+    M-->>U: 302 GET /authorize (manticore-server, свой state/nonce/PKCE)
+    U->>I: Активная сессия IdP (без повторного пароля)
+    I-->>U: 302 GET /auth/oidc/callback?code=...&state=...
+    U->>M: GET /auth/oidc/callback (cookie manticore_session)
+    M->>I: POST /token (code, manticore secret, code_verifier)
+    M->>M: Поиск (issuer, sub) в oidc_identities, проверка is_active и approved=1
+    M-->>U: 302 GET / (независимая сессия и роль Manticore)
 
-    Note over U,I: "Выход (RP-Initiated Logout)"
-    U->>C: "POST /logout (CSRF)"
-    C->>C: "Аудит auth.logout, session.clear()"
-    C-->>U: "302 GET end_session_endpoint (client_id, post_logout_redirect_uri)"
+    Note over U,I: Выход (RP-Initiated Logout)
+    U->>C: POST /logout (CSRF)
+    C->>C: Аудит auth.logout, session.clear()
+    C-->>U: 302 GET end_session_endpoint (client_id, post_logout_redirect_uri)
 ```
 
 ### Особенность Windows Desktop Remote (WebView2)
@@ -231,13 +231,13 @@ sequenceDiagram
 4. Проверить вход тестовой синтетической учётной записью в обе системы и сверить сохранение ролей, организаций и журналов аудита.
 5. Отработка процедуры восстановления обязательна на изолированном тестовом стенде до ввода в промышленную эксплуатацию.
 
-## Открытые решения для утверждения владельцем (до старта Этапа 20)
+## Утверждённые решения по итогам приёмки ADR (перед Этапом 20)
 
-- [ ] Утвердить **Keycloak 26.x (Quarkus)** с отдельной БД PostgreSQL 16 в качестве целевого IdP (либо указать иной OIDC-совместимый IdP).
-- [ ] Утвердить схему внутренних DNS-имён и сертификатов внутреннего CA для `idp`, `chimera` и `manticore`.
-- [ ] Утвердить длительность переходного окна `hybrid` перед переводом в `oidc_required` (рекомендация: 2–4 недели с контрольным списком несвязанных активных сотрудников).
-- [ ] Назначить ответственного и порядок хранения конверта/сейфа для учётных данных **Break-Glass**.
-- [ ] Подтвердить, что автономный локальный режим Manticore Desktop (`mode="local"` / `fallback`) остаётся без общего SSO до отдельного архитектурного решения.
+- [x] **Целевой IdP:** утверждён **Keycloak 26.x (Quarkus)** с отдельной БД PostgreSQL 16 (`keycloak`) и интеграцией строго по OIDC Discovery (без vendor lock-in).
+- [x] **Схема внутренних DNS и CA:** для тестового стенда (Этап 20) используются выделенные внутренние HTTPS-имена `idp-test.lan.example`, `chimera-test.lan.example`, `manticore-test.lan.example` с сертификатами внутреннего CA (боевые DNS-имена учреждения задаются переменными `.env` вне Git при внедрении).
+- [x] **Переходное окно `hybrid` → `oidc_required`:** утверждён ориентир **2–4 недели** с обязательным контрольным списком привязки 100 % активных сотрудников до переключения в `oidc_required`.
+- [x] **Аварийный доступ Break-Glass:** учётные данные длиной ≥ 16 символов хранятся в оффлайн-сейфе/менеджере паролей **системного администратора учреждения** (конкретные ФИО и секреты не фиксируются в Git); включение только через `.env` + перезапуск с обязательным отключением и ротацией после инцидента.
+- [x] **Автономный локальный режим Manticore Desktop (`mode="local"` / `fallback`):** сохраняется работоспособным с локальным входом без общего SSO до отдельного архитектурного решения.
 
 ## Последствия
 
