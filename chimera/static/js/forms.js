@@ -21,12 +21,30 @@
     main.querySelector('[data-error-focus]')?.focus();
   }
 
-  function connectionMessage(text, focus = false) {
+  function connectionMessage(text, focus = false, action = null) {
     const message = document.getElementById('connection-message');
     if (!message) return;
     message.querySelector('[data-connection-text]').textContent = text;
+    const link = message.querySelector('a');
+    if (link) {
+      if (!link.dataset.defaultHref) link.dataset.defaultHref = link.getAttribute('href') || '';
+      if (!link.dataset.defaultLabel) link.dataset.defaultLabel = link.textContent || '';
+      link.setAttribute('href', action?.href || link.dataset.defaultHref);
+      link.textContent = action?.label || link.dataset.defaultLabel;
+    }
     message.hidden = !text;
     if (focus) message.focus();
+  }
+
+  function clearPasswords(form) {
+    form.querySelectorAll('input[type="password"]').forEach((input) => { input.value = ''; });
+  }
+
+  function preserveFormOnError(form, message, action = null) {
+    clearPasswords(form);
+    unlock(form);
+    submitting = false;
+    connectionMessage(message, true, action);
   }
 
   function reportOffline() {
@@ -81,6 +99,30 @@
         mode: 'same-origin',
         signal: controller.signal,
       });
+      if (result.status === 401) {
+        preserveFormOnError(
+          form,
+          'Сессия завершена. Введённые данные сохранены на странице — войдите снова и повторите отправку.',
+          { href: '/login', label: 'Войти снова' },
+        );
+        return;
+      }
+      if (result.status === 403) {
+        preserveFormOnError(
+          form,
+          'Доступ к этому действию запрещён. Введённые данные остались на странице.',
+        );
+        return;
+      }
+      if (result.status === 400) {
+        const errorDoc = new DOMParser().parseFromString(await result.text(), 'text/html');
+        const detail = errorDoc.querySelector('.error-page p:not(.error-code)')?.textContent?.trim();
+        preserveFormOnError(
+          form,
+          detail || 'Сессия устарела: обновите страницу и повторите действие.',
+        );
+        return;
+      }
       if (result.headers.get('X-Chimera-Form') !== '1' || result.status === 408 || result.status >= 500) {
         throw new Error('Unexpected form response');
       }
@@ -119,7 +161,7 @@
     progress('');
     locked.forEach((button, form) => {
       button?.classList.remove('is-submitting');
-      form.querySelectorAll('input[type="password"]').forEach((input) => { input.value = ''; });
+      clearPasswords(form);
     });
     connectionMessage(reason + ' Действие могло выполниться. Проверьте страницу перед повтором.', true);
   }

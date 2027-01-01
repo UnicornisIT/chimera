@@ -24,9 +24,14 @@
     <ul class="error-hints" id="error-hints"></ul>
     <div class="system-actions">
       <button type="button" class="button secondary" id="cancel-button">Закрыть</button>
+      <button type="button" class="button secondary" id="help-button" aria-expanded="false" aria-controls="recovery-help">Открыть справку</button>
       <button type="button" class="button secondary" id="change-mode-button">Изменить режим работы</button>
       <button type="button" class="button primary" id="retry-button">Повторить</button>
     </div>
+    <section class="recovery-help" id="recovery-help" aria-labelledby="recovery-help-title" hidden>
+      <h2 id="recovery-help-title">Как восстановить работу</h2>
+      <ol class="recovery-help-steps" id="recovery-help-steps"></ol>
+    </section>
     <p class="inline-status" id="inline-status" role="status"></p>
   </main>
 </body>

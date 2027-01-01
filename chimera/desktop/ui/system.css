@@ -198,6 +198,31 @@ p {
   color: var(--danger);
 }
 
+.recovery-help {
+  width: 100%;
+  max-width: 540px;
+  margin-top: 18px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  text-align: left;
+}
+
+.recovery-help h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.recovery-help-steps {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-muted);
+  line-height: 1.65;
+}
+
 [hidden] { display: none !important; }
 
 @keyframes loading {

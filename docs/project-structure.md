@@ -22,6 +22,7 @@ chimera/
     features.py         фича-флаги «В разработке» и бейджи
     migrations.py       Alembic из кода, проверка версии схемы
     metadata.py         название, версия, контакты разработчика
+    redaction.py        маскирование ПДн, секретов, путей, SQL и трассировок
     validation.py       нормализация и проверка полей форм
   models/
     organization.py     Organization, Division
@@ -33,13 +34,14 @@ chimera/
     impersonation.py    режим «работать как»
     audit_log.py        поиск по журналу аудита
     backup.py           резервные копии SQLite / pg_dump
+    diagnostics.py      кольцевой буфер, снимок состояния и экспорт без ПДн
     dashboard.py        карточки главной страницы
   web/                  Flask: фабрика и Blueprints
     __init__.py         create_app, CSRF, заголовки, обработчики ошибок
     context.py          контекст запроса, декораторы прав
     auth.py, main.py    вход/профиль, главная/переключатель организации
     admin/              администрирование
-  templates/            Jinja-шаблоны (base.html, _ui_macros.html, auth/, admin/)
+  templates/            Jinja-шаблоны (base.html, _ui_macros.html, auth/, admin/ включая diagnostics.html)
   static/
     css/                tokens.css, legacy.css, modern.css (из Manticore), chimera.css
     js/                 theme.js, chimera-ui.js, user-menu.js

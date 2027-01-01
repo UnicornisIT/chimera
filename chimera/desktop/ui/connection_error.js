@@ -18,11 +18,20 @@
   const retryBtn = document.getElementById('retry-button');
   const changeModeBtn = document.getElementById('change-mode-button');
   const cancelBtn = document.getElementById('cancel-button');
+  const helpBtn = document.getElementById('help-button');
+  const recoveryHelpEl = document.getElementById('recovery-help');
+  const recoveryHelpTitleEl = document.getElementById('recovery-help-title');
+  const recoveryHelpStepsEl = document.getElementById('recovery-help-steps');
   const statusEl = document.getElementById('inline-status');
 
   const retryLabel = retryBtn ? retryBtn.textContent : 'Повторить';
   const changeLabel = changeModeBtn ? changeModeBtn.textContent : 'Изменить режим работы';
   const cancelIdleLabel = cancelBtn ? cancelBtn.textContent : 'Закрыть';
+  const defaultHelpSteps = [
+    'Проверьте подключение к сети или закройте другие запущенные окна приложения.',
+    'Нажмите «Повторить», чтобы снова проверить доступность.',
+    'Если проблема сохраняется, обратитесь к администратору без передачи паролей и ключей.',
+  ];
   let isRetrying = false;
 
   const hasPyWebView = () => Boolean(window.pywebview && window.pywebview.api);
@@ -101,7 +110,23 @@
     });
   }
 
+  function renderHelp(title, steps) {
+    if (recoveryHelpTitleEl && title) {
+      recoveryHelpTitleEl.textContent = title;
+    }
+    if (!recoveryHelpStepsEl) return;
+    recoveryHelpStepsEl.textContent = '';
+    const items = Array.isArray(steps) && steps.length > 0 ? steps : defaultHelpSteps;
+    items.forEach((step) => {
+      if (typeof step !== 'string' || !step) return;
+      const item = document.createElement('li');
+      item.textContent = step;
+      recoveryHelpStepsEl.appendChild(item);
+    });
+  }
+
   async function initialize() {
+    renderHelp('', defaultHelpSteps);
     try {
       const state = await client.getState();
       if (titleEl && state.title) titleEl.textContent = state.title;
@@ -112,6 +137,7 @@
         urlEl.textContent = hasUrl ? state.url : '';
       }
       renderHints(state.hints);
+      renderHelp(state.help_title || '', state.help_steps);
     } catch {
       showStatus('Не удалось загрузить сведения об ошибке. Попробуйте повторить.', true);
     }
@@ -184,6 +210,15 @@
         showStatus('Не удалось открыть окно выбора режима.', true);
         setBusy(changeModeBtn, false, 'Открываем…', changeLabel);
       }
+    });
+  }
+
+  if (helpBtn && recoveryHelpEl) {
+    helpBtn.addEventListener('click', () => {
+      const willOpen = recoveryHelpEl.hidden;
+      recoveryHelpEl.hidden = !willOpen;
+      helpBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      helpBtn.textContent = willOpen ? 'Скрыть справку' : 'Открыть справку';
     });
   }
 

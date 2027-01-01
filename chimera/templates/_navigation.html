@@ -11,6 +11,7 @@
 {% set system = [
     ('admin.organization_new', 'Новая организация', ctx.can_system(SP.ORGANIZATIONS_CREATE), ()),
     ('admin.backups', 'Резервные копии', ctx.can_system(SP.BACKUPS_MANAGE), ()),
+    ('admin.diagnostics', 'Диагностика', ctx.can_system(SP.DIAGNOSTICS_VIEW), ()),
 ] %}
 
 {% macro nav_link(target, label, related=(), icon=none) %}

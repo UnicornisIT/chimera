@@ -38,5 +38,11 @@
         <p>Проверить интерфейс глазами руководителя, куратора или старосты.</p>
     </a>
     {% endif %}
+    {% if ctx.can_system(SP.DIAGNOSTICS_VIEW) %}
+    <a class="module-card" href="{{ url_for('admin.diagnostics') }}">
+        <h2>Системная диагностика</h2>
+        <p>Состояние базы и отредактированный журнал событий без ПДн и секретов.</p>
+    </a>
+    {% endif %}
 </div>
 {% endblock %}

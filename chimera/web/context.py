@@ -163,6 +163,8 @@ def login_required(view: F) -> F:
     @wraps(view)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
         if state().user is None:
+            if request.method != "GET" and request.headers.get("X-Chimera-Form") == "1":
+                abort(401)
             return redirect(url_for("auth.login", next=request.full_path.rstrip("?")))
         if ctx().organization_id is None and request.endpoint != "main.no_organization":
             return redirect(url_for("main.no_organization"))

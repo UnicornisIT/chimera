@@ -13,6 +13,7 @@ from typing import Protocol
 
 from chimera.core.config import ConfigError
 from chimera.core.metadata import app_version
+from chimera.core.redaction import sanitize_diagnostic_text
 from chimera.desktop.config import (
     ClientConfig,
     ClientConfigError,
@@ -42,6 +43,24 @@ _LOCAL_HINTS: tuple[str, ...] = (
     "Приложение уже запущено в другом окне на этом компьютере",
     "Недостаточно прав или свободного места для работы с профилем",
     "Если проблема повторяется, обратитесь к администратору",
+)
+
+_SERVER_HELP_TITLE = "Как восстановить подключение"
+_SERVER_HELP_STEPS: tuple[str, ...] = (
+    "Проверьте, что компьютер подключён к сети или внутренней сети организации.",
+    "Убедитесь, что HTTPS-адрес сервера указан без опечаток, и нажмите «Повторить».",
+    "Если ошибка сертификата повторяется, попросите администратора проверить сертификат сервера.",
+    "При необходимости нажмите «Изменить режим работы», чтобы выбрать другой режим.",
+    "Передавая сообщение в поддержку, не отправляйте пароли, токены или файлы ключей.",
+)
+
+_LOCAL_HELP_TITLE = "Как восстановить работу на этом компьютере"
+_LOCAL_HELP_STEPS: tuple[str, ...] = (
+    "Закройте другие запущенные окна приложения и нажмите «Повторить».",
+    "Убедитесь, что на диске достаточно свободного места и у учётной записи есть права записи.",
+    "Если файл данных повреждён, не перезаписывайте и не удаляйте его — обратитесь к "
+    "администратору для восстановления из резервной копии.",
+    "При необходимости нажмите «Изменить режим работы», чтобы подключиться к серверу организации.",
 )
 
 _SENSITIVE_PATTERN = re.compile(
@@ -288,19 +307,29 @@ class DesktopController:
     def get_connection_state(self) -> dict[str, object]:
         error = self._connection_error
         if error is None:
+            is_local = self._active_mode is ClientMode.LOCAL
             return {
                 "mode": self._active_mode.value,
-                "title": "Не удалось подключиться к серверу организации",
+                "title": (
+                    "Не удалось запустить рабочее место"
+                    if is_local
+                    else "Не удалось подключиться к серверу организации"
+                ),
                 "message": "Проверьте соединение и повторите попытку.",
                 "url": "",
-                "hints": list(_SERVER_HINTS),
+                "hints": list(_LOCAL_HINTS if is_local else _SERVER_HINTS),
+                "help_title": _LOCAL_HELP_TITLE if is_local else _SERVER_HELP_TITLE,
+                "help_steps": list(_LOCAL_HELP_STEPS if is_local else _SERVER_HELP_STEPS),
             }
+        is_local = error.mode is ClientMode.LOCAL
         return {
             "mode": error.mode.value,
             "title": error.title,
             "message": error.message,
-            "url": error.target_url if error.mode is ClientMode.SERVER else "",
+            "url": "" if is_local else sanitize_diagnostic_text(error.target_url),
             "hints": list(error.hints),
+            "help_title": _LOCAL_HELP_TITLE if is_local else _SERVER_HELP_TITLE,
+            "help_steps": list(_LOCAL_HELP_STEPS if is_local else _SERVER_HELP_STEPS),
         }
 
     def retry_connection(self) -> dict[str, object]:
