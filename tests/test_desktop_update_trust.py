@@ -831,6 +831,7 @@ def test_ui_api_and_routes_expose_no_update_override_or_installer_exec(tmp_path:
 
     expected_api_methods = {
         "cancel",
+        "cancel_connection",
         "check_for_update",
         "dismiss_update_notice",
         "download_update",
@@ -841,6 +842,7 @@ def test_ui_api_and_routes_expose_no_update_override_or_installer_exec(tmp_path:
         "get_update_channels",
         "get_update_status",
         "install_update",
+        "open_external_url",
         "open_mode_chooser",
         "retry_connection",
         "submit_choice",

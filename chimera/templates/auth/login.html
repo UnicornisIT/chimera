@@ -22,6 +22,12 @@
             <a href="{{ url_for('auth.register') }}" class="btn btn-secondary">Регистрация</a>
         </div>
         <p class="login-links muted">{{ app_metadata.name }} {{ app_version }} · {{ app_metadata.developer_name }}</p>
+        <div class="login-desktop-mode" data-desktop-mode-panel hidden>
+            <p class="muted small">Режим: <strong data-desktop-mode-label>Работать на этом компьютере</strong></p>
+            <p class="muted small" data-desktop-server-row hidden>Сервер: <span data-desktop-server-url></span></p>
+            <button type="button" class="btn btn-secondary" data-change-desktop-mode>Изменить режим работы</button>
+            <p class="muted small" data-desktop-mode-status role="status"></p>
+        </div>
     </form>
 </div>
 {% endblock %}

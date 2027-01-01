@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+import webbrowser
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +24,7 @@ from chimera.desktop.config import (
     validate_server_url,
 )
 from chimera.desktop.local_server import LocalBackendRunner
+from chimera.desktop.navigation import open_external_url as open_trusted_external_url
 from chimera.desktop.updater import DesktopUpdateManager, disabled_update_status
 
 MODE_LABELS: dict[ClientMode, str] = {
@@ -131,6 +134,21 @@ class DesktopController:
         self._reconfiguring = False
         self._last_error: str | None = None
         self._connection_error: ConnectionErrorState | None = None
+        self._attempt_lock = threading.Lock()
+        self._attempt_seq = 0
+
+    def _begin_attempt(self) -> int:
+        with self._attempt_lock:
+            self._attempt_seq += 1
+            return self._attempt_seq
+
+    def _is_current_attempt(self, attempt: int) -> bool:
+        with self._attempt_lock:
+            return self._attempt_seq == attempt
+
+    def cancel_connection(self) -> dict[str, object]:
+        self._begin_attempt()
+        return {"ok": True, "cancelled": True}
 
     @property
     def config_dir(self) -> Path:
@@ -301,13 +319,19 @@ class DesktopController:
                 except Exception:
                     saved = None
                 raw_url = saved.server_url if saved is not None and saved.server_url else ""
+            attempt = self._begin_attempt()
             try:
                 normalized = validate_server_url(raw_url)
                 self._server_verifier(normalized)
             except Exception as exc:
+                if not self._is_current_attempt(attempt):
+                    return {"ok": False, "cancelled": True, "error": "Подключение отменено."}
                 message = _sanitize_user_error(exc, _SERVER_FALLBACK_ERROR)
                 self._set_server_error(raw_url, message)
                 return {"ok": False, "error": message}
+
+            if not self._is_current_attempt(attempt):
+                return {"ok": False, "cancelled": True, "error": "Подключение отменено."}
 
             self.stop_local_backend()
             self._connection_error = None
@@ -383,9 +407,21 @@ class DesktopController:
             raw_url = payload.get("server_url", "")
             if not isinstance(raw_url, str):
                 return {"ok": False, "error": "Введите корректный HTTPS-адрес сервера организации."}
+            attempt = self._begin_attempt()
             try:
                 normalized_url = validate_server_url(raw_url)
                 self._server_verifier(normalized_url)
+            except Exception as exc:
+                if not self._is_current_attempt(attempt):
+                    return {"ok": False, "cancelled": True, "error": "Подключение отменено."}
+                message = _sanitize_user_error(exc, _SERVER_FALLBACK_ERROR)
+                self._last_error = message
+                return {"ok": False, "error": message}
+
+            if not self._is_current_attempt(attempt):
+                return {"ok": False, "cancelled": True, "error": "Подключение отменено."}
+
+            try:
                 save_client_config(
                     self._config_dir,
                     ClientConfig(
@@ -447,6 +483,7 @@ class DesktopController:
         }
 
     def open_mode_chooser(self) -> dict[str, object]:
+        self._begin_attempt()
         self._reconfiguring = True
         self._last_error = None
         if self._on_open_chooser is not None:
@@ -454,6 +491,7 @@ class DesktopController:
         return {"ok": True, "target_url": "/"}
 
     def cancel(self) -> dict[str, object]:
+        self._begin_attempt()
         if self._reconfiguring and self._active_target_url is not None:
             self._reconfiguring = False
             if self._on_navigate is not None:
@@ -477,9 +515,11 @@ class ModeChooserApi:
         controller: DesktopController,
         *,
         update_manager: DesktopUpdateManager | None = None,
+        external_opener: Callable[[str], bool] = webbrowser.open,
     ) -> None:
         self._controller = controller
         self._update_manager = update_manager
+        self._external_opener = external_opener
 
     def get_state(self) -> dict[str, object]:
         return self._controller.get_state()
@@ -492,6 +532,19 @@ class ModeChooserApi:
 
     def retry_connection(self) -> dict[str, object]:
         return self._controller.retry_connection()
+
+    def cancel_connection(self) -> dict[str, object]:
+        return self._controller.cancel_connection()
+
+    def open_external_url(self, url: str) -> dict[str, object]:
+        try:
+            opened = open_trusted_external_url(url, opener=self._external_opener)
+        except Exception as exc:
+            message = _sanitize_user_error(
+                exc, "Переход по внешней ссылке запрещён политикой безопасности."
+            )
+            return {"ok": False, "error": message}
+        return {"ok": True, "url": opened}
 
     def submit_choice(self, payload: Mapping[str, object]) -> dict[str, object]:
         return self._controller.submit_choice(payload)

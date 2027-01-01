@@ -22,6 +22,8 @@
   const eyebrow = $('#mode-eyebrow');
   const versionLabel = $('#version-label');
   const submitLabel = submitBtn ? submitBtn.textContent : 'Продолжить';
+  let isBusy = false;
+  let isReconfiguring = false;
 
   const hasPyWebView = () => Boolean(window.pywebview && window.pywebview.api);
 
@@ -45,6 +47,16 @@
       });
       return response.json();
     },
+    async cancelConnection() {
+      if (hasPyWebView() && typeof window.pywebview.api.cancel_connection === 'function') {
+        return window.pywebview.api.cancel_connection();
+      }
+      const response = await fetch('/api/cancel-connection', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      return response.json();
+    },
     async cancel() {
       if (hasPyWebView()) {
         return window.pywebview.api.cancel();
@@ -64,9 +76,14 @@
   }
 
   function setBusy(busy, label) {
-    if (!submitBtn) return;
-    submitBtn.disabled = busy;
-    submitBtn.textContent = busy ? label : submitLabel;
+    isBusy = busy;
+    if (submitBtn) {
+      submitBtn.disabled = busy;
+      submitBtn.textContent = busy ? label : submitLabel;
+    }
+    if (cancelBtn) {
+      cancelBtn.hidden = !(busy || isReconfiguring);
+    }
   }
 
   function selectedMode() {
@@ -92,8 +109,9 @@
       if (eyebrow) {
         eyebrow.textContent = state.reconfiguring ? 'Смена режима работы' : 'Первый запуск';
       }
+      isReconfiguring = Boolean(state.reconfiguring);
       if (cancelBtn) {
-        cancelBtn.hidden = !state.reconfiguring;
+        cancelBtn.hidden = !isReconfiguring;
       }
       const modeValue = state.mode === 'server' ? 'server' : 'local';
       const radio = document.querySelector(`input[name="mode"][value="${modeValue}"]`);
@@ -116,6 +134,16 @@
 
   if (cancelBtn) {
     cancelBtn.addEventListener('click', async () => {
+      if (isBusy) {
+        try {
+          await client.cancelConnection();
+        } catch {
+          // Local reset proceeds even if the bridge call failed.
+        }
+        setBusy(false);
+        showError('Подключение отменено.');
+        return;
+      }
       const result = await client.cancel();
       if (!hasPyWebView() && result && result.target_url) {
         window.location.assign(result.target_url);
@@ -136,6 +164,11 @@
           remember: rememberInput ? rememberInput.checked : true,
         });
         if (!result || !result.ok) {
+          if (result && result.cancelled) {
+            setBusy(false);
+            showError(result.error || 'Подключение отменено.');
+            return;
+          }
           showError((result && result.error) || 'Не удалось применить выбранный режим.');
           setBusy(false);
           return;

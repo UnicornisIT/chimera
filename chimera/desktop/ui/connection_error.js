@@ -17,10 +17,13 @@
   const hintsEl = document.getElementById('error-hints');
   const retryBtn = document.getElementById('retry-button');
   const changeModeBtn = document.getElementById('change-mode-button');
+  const cancelBtn = document.getElementById('cancel-button');
   const statusEl = document.getElementById('inline-status');
 
   const retryLabel = retryBtn ? retryBtn.textContent : 'Повторить';
   const changeLabel = changeModeBtn ? changeModeBtn.textContent : 'Изменить режим работы';
+  const cancelIdleLabel = cancelBtn ? cancelBtn.textContent : 'Закрыть';
+  let isRetrying = false;
 
   const hasPyWebView = () => Boolean(window.pywebview && window.pywebview.api);
 
@@ -37,6 +40,26 @@
         return window.pywebview.api.retry_connection();
       }
       const response = await fetch('/api/retry', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      return response.json();
+    },
+    async cancelConnection() {
+      if (hasPyWebView() && typeof window.pywebview.api.cancel_connection === 'function') {
+        return window.pywebview.api.cancel_connection();
+      }
+      const response = await fetch('/api/cancel-connection', {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+      return response.json();
+    },
+    async cancel() {
+      if (hasPyWebView()) {
+        return window.pywebview.api.cancel();
+      }
+      const response = await fetch('/api/cancel', {
         method: 'POST',
         credentials: 'same-origin',
       });
@@ -94,18 +117,26 @@
     }
   }
 
+  function setRetrying(retrying) {
+    isRetrying = retrying;
+    setBusy(retryBtn, retrying, 'Проверяем…', retryLabel);
+    if (cancelBtn) {
+      cancelBtn.textContent = retrying ? 'Отменить' : cancelIdleLabel;
+    }
+  }
+
   if (retryBtn) {
     retryBtn.addEventListener('click', async () => {
       showStatus('Проверяем соединение…', false);
-      setBusy(retryBtn, true, 'Проверяем…', retryLabel);
+      setRetrying(true);
       try {
         const result = await client.retry();
         if (!result || !result.ok) {
           showStatus(
             (result && result.error) || 'Не удалось восстановить работу. Попробуйте ещё раз.',
-            true
+            !result || !result.cancelled
           );
-          setBusy(retryBtn, false, 'Проверяем…', retryLabel);
+          setRetrying(false);
           return;
         }
         if (!hasPyWebView() && result.target_url) {
@@ -113,7 +144,30 @@
         }
       } catch {
         showStatus('Не удалось выполнить проверку. Попробуйте ещё раз.', true);
-        setBusy(retryBtn, false, 'Проверяем…', retryLabel);
+        setRetrying(false);
+      }
+    });
+  }
+
+  if (cancelBtn) {
+    cancelBtn.addEventListener('click', async () => {
+      if (isRetrying) {
+        try {
+          await client.cancelConnection();
+        } catch {
+          // Local reset proceeds even if the bridge call failed.
+        }
+        setRetrying(false);
+        showStatus('Подключение отменено.', false);
+        return;
+      }
+      try {
+        const result = await client.cancel();
+        if (!hasPyWebView() && result && result.target_url) {
+          window.location.assign(result.target_url);
+        }
+      } catch {
+        showStatus('Не удалось закрыть окно.', true);
       }
     });
   }

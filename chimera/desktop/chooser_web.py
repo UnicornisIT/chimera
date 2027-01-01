@@ -124,6 +124,12 @@ def create_chooser_app(controller: DesktopController, *, authority: str | None =
         result = controller.retry_connection()
         return jsonify(result), (200 if result.get("ok") else 400)
 
+    @app.post("/api/cancel-connection")
+    def api_cancel_connection() -> Any:
+        _check_loopback()
+        _check_origin()
+        return jsonify(controller.cancel_connection())
+
     @app.post("/api/open-chooser")
     def api_open_chooser() -> Any:
         _check_loopback()

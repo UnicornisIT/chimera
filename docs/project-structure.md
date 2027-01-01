@@ -47,8 +47,9 @@ chimera/
   desktop/              Windows-клиент (выбор режима, WebView2, модель доверия обновлений)
     config.py           client-config.json и проверка HTTPS-адреса сервера
     diagnostics.py      ротируемый журнал desktop.log без ПДн и трассировок
-    launcher.py         оркестрация запуска двух режимов и ошибок
+    launcher.py         оркестрация запуска двух режимов, отмены подключения и ошибок
     local_server.py     локальный loopback-сервер SQLite
+    navigation.py       политика навигации WebView и allowlist доверенных внешних ссылок
     runtime.py          проверка ресурсов сборки, WebView2 и единственный экземпляр
     update_install.py   подтверждение, TOCTOU-проверка, блокировка и перезапуск установщика
     update_trust.py     валидатор SemVer, манифеста, подписи издателя и анти-отката
