@@ -25,7 +25,9 @@ overlay `deploy/docker-compose.https.yml` и пошаговую инструкц
 [docs/server-lan-https.md](server-lan-https.md). Для изолированного тестового
 IdP (Keycloak 26.2 + выделенная PostgreSQL 16) см.
 [docs/idp-test-deploy.md](idp-test-deploy.md). Настройка единого входа OIDC SSO
-в серверной Chimera описана в [docs/oidc-server-chimera.md](oidc-server-chimera.md).
+в серверной Chimera описана в [docs/oidc-server-chimera.md](oidc-server-chimera.md),
+а сквозная проверка SSO Manticore ↔ Chimera — в
+[docs/sso-end-to-end.md](sso-end-to-end.md).
 
 Образ приложения основан на `python:3.11-slim-bookworm` и включает
 `postgresql-client-16` (из репозитория PGDG, чтобы версия `pg_dump` совпадала
