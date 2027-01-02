@@ -50,13 +50,17 @@
 | Типизация (Windows) | `.\.venv\Scripts\mypy.exe` | **PASS** | `Success: no issues found in 78 source files` |
 | Типизация (Linux) | `.\.venv\Scripts\mypy.exe --platform linux --no-incremental` | **PASS** | `Success: no issues found in 78 source files` |
 | Неизменность `manticore` | `git -C ..\manticore status --short --branch` | **PASS** | чисто (`## main...origin/main`, коммит `85c3b2d`) |
+| Браузерная визуальная, адаптивная, тематическая, print и 4-пунктовая приёмка (**Windows Chrome CDP**) | `verify_stage24_browser.py` (живой Flask + реальный Chrome) | **PASS** | `STAGE24_CHROME_VISUAL_AND_ACCEPTANCE_PASS=1`; `.workspace-banner`: light **6.08:1**, dark **6.95:1** (`1440×900` и `390×844`, без overflow, скрыт в print); `.role-banner`: light **6.22:1**, dark **8.57:1** (отличный фон от `.workspace-banner`, без overflow, скрыт в print); ноль ошибок консоли и битых `/static/`; все 5 событий аудита видны на `/admin/audit` |
+| Пересборка Windows EXE и установщика | `.\build_windows_desktop.ps1 -SkipDependencies` | **PASS** | `PACKAGED BUILD INFO: PASS` (`version=0.1.0, head=0002, commit=c236f030dff15fb8d77fdf42f01606c6070702a4`), `PACKAGED SMOKE TEST: PASS`, `INSTALLER PE & CHECKSUM: PASS` (`Chimera-Setup-0.1.0.exe`, `37813946` байт, `sha256=df3795d8a48aa6f07b17d1ac31ec4cb9932b8192b82941933ca48c85018314b6`) |
+| Живой прогон в пересобранном **`dist\Chimera.exe` + Edge WebView2** | `verify_stage24_webview2_local.py` (локальный SQLite-профиль) | **PASS** | `STAGE24_CHIMERA_EXE_WEBVIEW2_LOCAL_PASS=1` (`/login` → `/admin/` → `/curator` с `.workspace-banner` и пустым состоянием → возврат в `/admin/`) |
 
 > Примечание: в `pytest` сохраняется прежнее предупреждение `AuthlibDeprecationWarning: authlib.jose module is deprecated` (совместимо до `Authlib 2.0.0`, ограничено `Authlib>=1.6,<2.0`).
 
 ## Невыполненные проверки (NOT TESTED)
 
-- **NOT TESTED:** Визуальная ручная проверка в браузере (светлая/тёмная тема, узкий экран, печать) переходов `/admin/` ↔ `/curator` и контраста плашек `.workspace-banner` vs `.role-banner` (оставлено на ручную приёмку владельца).
-- **NOT TESTED:** Пересборка `dist\Chimera.exe` с изменениями Этапа 24 (изменений в `chimera/desktop/` и зависимостях нет; при необходимости пересобирается стандартным `.\build_windows_desktop.ps1 -SkipDependencies` и проверяется при приёмке).
+Обязательные и дополнительные автоматизируемые проверки Этапа 24 выполнены полностью.
+
+- **Замечание по будущим этапам:** визуальная проверка заполненного списка закреплённых групп на `/curator` станет возможна после реализации таблицы учебных групп (Этап 27).
 
 ## Инструкция ручной проверки
 
@@ -73,12 +77,12 @@
 1. Подключитесь к серверу Chimera по HTTPS.
 2. Повторите шаги 1–5 выше внутри окна WebView2.
 
-## Чеклист ручной приёмки
+## Чеклист приёмки
 
-- [ ] Admin после входа видит административную панель (`/admin/`).
-- [ ] Есть переход к собственному кураторскому интерфейсу (`/curator`) и обратно.
-- [ ] Режим «как другой куратор» отличается визуально (`.role-banner` vs `.workspace-banner`) и журналируется отдельно.
-- [ ] Простая подмена URL не даёт кураторских (`/curator` → `403` в режиме admin) или админских (`/admin/*` → `403` в режиме `own_curator`) прав.
+- [x] Admin после входа видит административную панель (`/admin/`).
+- [x] Есть переход к собственному кураторскому интерфейсу (`/curator`) и обратно (`/admin/`), проверено в Chrome CDP и `dist\Chimera.exe` (Edge WebView2).
+- [x] Режим «как другой куратор» отличается визуально (`.role-banner` vs `.workspace-banner`, контраст ≥ 6.08:1 в обеих темах) и журналируется отдельно (`act_as.*` vs `workspace.curator_*`).
+- [x] Простая подмена URL не даёт кураторских (`/curator` → `403` в режиме admin) или админских (`/admin/*` → `403` в режиме `own_curator`) прав.
 
 ## Риски и план отката
 
