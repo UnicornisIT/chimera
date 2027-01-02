@@ -1,13 +1,14 @@
 {% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, division_options, field_attrs, field_error, error_summary, table_hint with context %}
 {% block title %}Управление группами{% endblock %}
 {% block content %}
 <div class="page-header">
     <div>
         <h1>Управление группами</h1>
-        <p class="muted">Раздел управления учебными группами и назначениями кураторов в рамках ваших полномочий</p>
+        <p class="muted">Создание учебных групп и назначение кураторов в рамках ваших полномочий</p>
     </div>
     <div class="page-actions">
-        <a class="btn btn-secondary" href="{{ url_for('main.dashboard') }}">На главную</a>
+        <a class="btn btn-secondary" href="{{ url_for('groups.index') }}">Список групп</a>
     </div>
 </div>
 
@@ -36,9 +37,131 @@
             {% endif %}
         </li>
     </ul>
-    <div class="empty-state">
-        <p><strong>Список учебных групп пока не сформирован.</strong></p>
-        <p class="muted small">Полномочия проверены на сервере. После запуска модуля учебных групп здесь отобразятся операции в пределах вашей организации и доступного подразделения.</p>
+</section>
+
+{% if access.can_create %}
+<form method="post" class="panel" id="group-create-form">
+    <h2>Создать учебную группу</h2>
+    {{ csrf_field() }}
+    {{ error_summary(errors) }}
+    <div class="form-grid">
+        <div class="form-field">
+            <label for="name">Название группы</label>
+            <input {{ field_attrs("name", errors) }} id="name" name="name" value="{{ form.get('name', '') }}" required maxlength="120" placeholder="Например, СД-261">
+            {{ field_error("name", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="division_id">{{ t.division }}</label>
+            <select {{ field_attrs("division_id", errors) }} id="division_id" name="division_id" required>
+                {{ division_options(divisions, form.get('division_id')|int if form.get('division_id') else None, '— выберите —') }}
+            </select>
+            {{ field_error("division_id", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="program_id">{{ t.program }}</label>
+            <select {{ field_attrs("program_id", errors) }} id="program_id" name="program_id" required>
+                <option value="">— выберите —</option>
+                {% set sel_prog = form.get('program_id')|int if form.get('program_id') else 0 %}
+                {% for p in programs %}
+                <option value="{{ p.id }}"{% if sel_prog == p.id %} selected{% endif %}>{{ p.code }} {{ p.name }}</option>
+                {% endfor %}
+            </select>
+            {{ field_error("program_id", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="study_form_id">Форма обучения</label>
+            <select {{ field_attrs("study_form_id", errors) }} id="study_form_id" name="study_form_id">
+                <option value="">— не выбрана —</option>
+                {% set sel_form = form.get('study_form_id')|int if form.get('study_form_id') else 0 %}
+                {% for item in study_forms %}
+                <option value="{{ item.id }}"{% if sel_form == item.id %} selected{% endif %}>{{ item.name }}</option>
+                {% endfor %}
+            </select>
+            {{ field_error("study_form_id", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="default_study_basis_id">Шаблон основы обучения</label>
+            <select {{ field_attrs("default_study_basis_id", errors) }} id="default_study_basis_id" name="default_study_basis_id">
+                <option value="">— не задан —</option>
+                {% set sel_basis = form.get('default_study_basis_id')|int if form.get('default_study_basis_id') else 0 %}
+                {% for item in study_bases %}
+                <option value="{{ item.id }}"{% if sel_basis == item.id %} selected{% endif %}>{{ item.name }}</option>
+                {% endfor %}
+            </select>
+            {{ field_error("default_study_basis_id", errors) }}
+            <span class="hint">Только шаблон: бюджет/платно задаётся на уровне каждого обучения.</span>
+        </div>
+        <div class="form-field">
+            <label for="admission_year">Год поступления</label>
+            <input {{ field_attrs("admission_year", errors) }} id="admission_year" name="admission_year" type="number" min="1950" max="2100" value="{{ form.get('admission_year', '2026') }}" required>
+            {{ field_error("admission_year", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="graduation_year">Плановый год выпуска</label>
+            <input {{ field_attrs("graduation_year", errors) }} id="graduation_year" name="graduation_year" type="number" min="1950" max="2110" value="{{ form.get('graduation_year', '2030') }}" required>
+            {{ field_error("graduation_year", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="starosta_user_id">Староста (необязательно)</label>
+            <select {{ field_attrs("starosta_user_id", errors) }} id="starosta_user_id" name="starosta_user_id">
+                <option value="">— не назначен —</option>
+                {% set sel_star = form.get('starosta_user_id')|int if form.get('starosta_user_id') else 0 %}
+                {% for m in starostas %}
+                <option value="{{ m.user_id }}"{% if sel_star == m.user_id %} selected{% endif %}>{{ m.user.full_name }}</option>
+                {% endfor %}
+            </select>
+            {{ field_error("starosta_user_id", errors) }}
+        </div>
     </div>
+    <div class="form-actions">
+        <button type="submit" class="btn">Создать группу</button>
+    </div>
+</form>
+{% endif %}
+
+<section class="panel" aria-labelledby="manage-groups-list-title">
+    <h2 id="manage-groups-list-title">Доступные группы</h2>
+    {% if rows %}
+    {{ table_hint() }}
+    <div class="table-wrap" role="region" aria-label="Доступные учебные группы" tabindex="0">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Группа</th>
+                    <th scope="col">{{ t.division }}</th>
+                    <th scope="col">{{ t.program }}</th>
+                    <th scope="col">Куратор</th>
+                    <th scope="col">Статус</th>
+                    <th scope="col">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                {% set g = row.group %}
+                <tr>
+                    <td class="nowrap"><strong>{{ g.name }}</strong></td>
+                    <td>{{ g.division.name }}</td>
+                    <td>{{ g.program.code }} {{ g.program.name }}</td>
+                    <td>{{ row.active_curator.curator.full_name if row.active_curator else '—' }}</td>
+                    <td class="nowrap">
+                        {% if g.is_archived %}
+                        <span class="badge badge-warning">архив</span>
+                        {% else %}
+                        <span class="badge badge-success">действующая</span>
+                        {% endif %}
+                    </td>
+                    <td class="nowrap">
+                        <a class="btn btn-secondary" href="{{ url_for('groups.detail', group_id=g.id) }}">Карточка</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p><strong>Список учебных групп пока пуст.</strong></p>
+    </div>
+    {% endif %}
 </section>
 {% endblock %}

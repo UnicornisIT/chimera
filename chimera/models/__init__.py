@@ -1,6 +1,7 @@
 """ORM-модели по доменам. Импорт пакета регистрирует все таблицы в `Base.metadata`."""
 
 from chimera.core.audit import AuditLog
+from chimera.models.groups import GroupCuratorAssignment, StudyGroup
 from chimera.models.organization import Division, DivisionKind, Organization
 from chimera.models.permissions import MembershipPermission, OrgRolePermission
 from chimera.models.references import (
@@ -31,6 +32,7 @@ __all__ = [
     "AuditLog",
     "Division",
     "DivisionKind",
+    "GroupCuratorAssignment",
     "LoginAttempt",
     "Membership",
     "MembershipPermission",
@@ -38,6 +40,7 @@ __all__ = [
     "Organization",
     "ReferenceItem",
     "ReferenceKind",
+    "StudyGroup",
     "User",
     "UserIdentity",
     "UserStatus",

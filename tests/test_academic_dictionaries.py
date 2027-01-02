@@ -551,6 +551,34 @@ def test_cross_organization_isolation_and_role_guards(
         )
 
     # Администратор в режиме OWN_CURATOR не может редактировать справочники.
+    from chimera.models import GroupCuratorAssignment, StudyGroup
+
+    col_org = world.college.organization
+    div = _division(session, col_org.id, "Отделение справочников")
+    prog = AcademicProgram(organization_id=col_org.id, code="P-REF", name="Программа")
+    session.add(prog)
+    session.flush()
+    grp = StudyGroup(
+        organization_id=col_org.id,
+        name="СП-261",
+        division_id=div.id,
+        program_id=prog.id,
+        admission_year=2026,
+        graduation_year=2030,
+    )
+    session.add(grp)
+    session.flush()
+    session.add(
+        GroupCuratorAssignment(
+            organization_id=col_org.id,
+            group_id=grp.id,
+            curator_user_id=world.college.users[Role.ADMIN].id,
+            is_primary=True,
+            started_at=date(2026, 9, 1),
+        )
+    )
+    session.commit()
+
     assert post(client, "/workspace/curator", {}, csrf_from="/admin/").status_code == 302  # type: ignore[attr-defined]
     assert client.get(f"/references/items/study-forms/{uni_item.id}").status_code == 403
     with pytest.raises(PermissionDenied):

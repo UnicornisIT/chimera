@@ -26,9 +26,27 @@ class OwnCuratorSummary:
 
 
 def own_curator_summary(ctx: ServiceContext) -> OwnCuratorSummary:
-    """Возвращает закреплённые группы пользователя (задел для Этапа 27)."""
-    del ctx
-    return OwnCuratorSummary(assigned_group_ids=(), groups_module_available=False)
+    """Возвращает закреплённые учебные группы текущего пользователя."""
+    from sqlalchemy import select
+
+    from chimera.models import GroupCuratorAssignment
+
+    if ctx.organization_id is None:
+        return OwnCuratorSummary(assigned_group_ids=(), groups_module_available=True)
+    subject_id = ctx.effective_subject_user_id
+    if subject_id is None:
+        return OwnCuratorSummary(assigned_group_ids=(), groups_module_available=True)
+    rows = ctx.session.scalars(
+        select(GroupCuratorAssignment.group_id)
+        .where(
+            GroupCuratorAssignment.organization_id == ctx.organization_id,
+            GroupCuratorAssignment.curator_user_id == subject_id,
+            GroupCuratorAssignment.is_primary.is_(True),
+            GroupCuratorAssignment.ended_at.is_(None),
+        )
+        .order_by(GroupCuratorAssignment.group_id)
+    )
+    return OwnCuratorSummary(assigned_group_ids=tuple(rows), groups_module_available=True)
 
 
 def can_enter_own_curator_workspace(

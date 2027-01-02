@@ -23,7 +23,14 @@ def module_cards(ctx: ServiceContext, terms: Terms) -> list[ModuleCard]:
         ModuleCard(
             get_feature("groups"),
             f"Группы и {terms.student.nom_pl.lower()}",
-            f"Учебные группы, досье {terms.student.gen_pl}, контакты и история обучения.",
+            f"Учебные группы, история кураторов и основа для досье {terms.student.gen_pl}.",
+            "groups.index"
+            if ctx.can_any(
+                Permission.GROUPS_VIEW_ALL,
+                Permission.GROUPS_VIEW_DIVISION,
+                Permission.GROUPS_VIEW_OWN,
+            )
+            else None,
         ),
         ModuleCard(get_feature("documents"), "Документы", get_feature("documents").description),
         ModuleCard(get_feature("assignments"), "Поручения", get_feature("assignments").description),

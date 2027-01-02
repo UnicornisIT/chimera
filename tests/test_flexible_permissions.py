@@ -448,6 +448,36 @@ def test_anti_self_escalation_and_tampered_requests_rejected(
         )
 
     # Администратор в режиме OWN_CURATOR и ACT_AS не может менять права.
+    from datetime import date
+
+    from chimera.models import AcademicProgram, GroupCuratorAssignment, StudyGroup
+
+    bind_organization(session, col_org.id)
+    div = _division(session, col_org.id, "Отделение прав")
+    prog = AcademicProgram(organization_id=col_org.id, code="P-PERM", name="Программа прав")
+    session.add(prog)
+    session.flush()
+    grp = StudyGroup(
+        organization_id=col_org.id,
+        name="ПР-261",
+        division_id=div.id,
+        program_id=prog.id,
+        admission_year=2026,
+        graduation_year=2030,
+    )
+    session.add(grp)
+    session.flush()
+    session.add(
+        GroupCuratorAssignment(
+            organization_id=col_org.id,
+            group_id=grp.id,
+            curator_user_id=admin_user.id,
+            is_primary=True,
+            started_at=date(2026, 9, 1),
+        )
+    )
+    session.commit()
+
     login(client, "col.admin")
     assert post(client, "/workspace/curator", {}, csrf_from="/admin/").status_code == 302  # type: ignore[attr-defined]
     assert client.get("/admin/permissions").status_code == 403

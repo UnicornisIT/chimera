@@ -50,8 +50,10 @@ class TestTerms:
 
 class TestFeatures:
     def test_planned_features_are_not_available(self) -> None:
-        assert not is_enabled("groups")
-        assert get_feature("groups").badge == "Скоро"
+        assert not is_enabled("documents")
+        assert get_feature("documents").badge == "Скоро"
+        assert is_enabled("groups")
+        assert get_feature("groups").badge == "Бета"
         assert get_feature("dashboard").badge == ""
 
     def test_every_feature_has_title_and_status(self) -> None:

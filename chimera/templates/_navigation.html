@@ -56,6 +56,9 @@
         {% if ctx.can(P.STUDENTS_EDIT) %}
         <li>{{ nav_link('main.curator_workspace', 'Моё рабочее место куратора' if ctx.is_own_curator_mode else 'Рабочее место куратора', icon='groups') }}</li>
         {% endif %}
+        {% if ctx.can_any(P.GROUPS_VIEW_ALL, P.GROUPS_VIEW_DIVISION, P.GROUPS_VIEW_OWN) %}
+        <li>{{ nav_link('groups.index', 'Учебные группы', ('groups.detail', 'groups.edit'), icon='groups') }}</li>
+        {% endif %}
         {% if ctx.can_any(P.GROUPS_CREATE, P.GROUPS_EDIT, P.GROUPS_ASSIGN_CURATOR) %}
         <li>{{ nav_link('main.groups_manage', 'Управление группами', icon='groups') }}</li>
         {% endif %}

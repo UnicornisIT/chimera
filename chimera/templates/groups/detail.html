@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, field_attrs, field_error, error_summary, confirm_button, table_hint with context %}
+{% block title %}Группа {{ group.name }}{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ group.name }}</h1>
+        <p class="muted">
+            {{ group.division.name }} · {{ group.program.code }} {{ group.program.name }}
+            {% if group.is_archived %}<span class="badge badge-warning">архив</span>{% else %}<span class="badge badge-success">действующая</span>{% endif %}
+        </p>
+    </div>
+    <div class="page-actions">
+        {% if can_edit %}
+        <a class="btn btn-secondary" href="{{ url_for('groups.edit', group_id=group.id) }}">Изменить</a>
+        <form method="post" action="{{ url_for('groups.toggle_archive', group_id=group.id) }}" class="inline-form" data-confirm-title="{{ 'Вернуть группу из архива?' if group.is_archived else 'Перевести группу в архив?' }}" data-confirm="История назначений кураторов сохранится.">
+            {{ csrf_field() }}
+            <input type="hidden" name="archived" value="{{ '0' if group.is_archived else '1' }}">
+            {{ confirm_button('Вернуть из архива' if group.is_archived else 'В архив') }}
+        </form>
+        {% endif %}
+        <a class="btn btn-secondary" href="{{ url_for('groups.index') }}">К списку групп</a>
+    </div>
+</div>
+
+<section class="panel" aria-labelledby="group-info-title">
+    <h2 id="group-info-title">Сведения о группе</h2>
+    <dl class="about-meta">
+        <div>
+            <dt>{{ t.division }}</dt>
+            <dd>{{ group.division.name }}</dd>
+        </div>
+        <div>
+            <dt>{{ t.program }}</dt>
+            <dd>{{ group.program.code }} {{ group.program.name }}</dd>
+        </div>
+        <div>
+            <dt>Годы обучения</dt>
+            <dd>{{ group.admission_year }} — {{ group.graduation_year }}</dd>
+        </div>
+        <div>
+            <dt>Курс</dt>
+            <dd>
+                {{ effective_course }}
+                {% if group.course_override is not none %}
+                <span class="muted small">(расчётный: {{ calculated_course }}{% if group.course_override_note %}, {{ group.course_override_note }}{% endif %})</span>
+                {% endif %}
+            </dd>
+        </div>
+        <div>
+            <dt>Форма обучения</dt>
+            <dd>{{ group.study_form.name if group.study_form else '—' }}</dd>
+        </div>
+        <div>
+            <dt>Шаблон основы обучения</dt>
+            <dd>
+                {{ group.default_study_basis.name if group.default_study_basis else '—' }}
+                <div class="muted small">Для каждого обучения {{ t.student.gen }} основа (бюджет/платно) хранится отдельно.</div>
+            </dd>
+        </div>
+        <div>
+            <dt>Староста</dt>
+            <dd>{{ group.starosta_user.full_name if group.starosta_user else 'Не назначен' }}</dd>
+        </div>
+        <div>
+            <dt>Действующий основной куратор</dt>
+            <dd>
+                {% if active_curator %}
+                <strong>{{ active_curator.curator.full_name }}</strong>
+                <div class="muted small">с {{ active_curator.started_at.isoformat() }}</div>
+                {% else %}
+                <span class="muted">Не назначен</span>
+                {% endif %}
+            </dd>
+        </div>
+    </dl>
+    {% if group.notes %}
+    <p class="form-actions-top muted">{{ group.notes }}</p>
+    {% endif %}
+</section>
+
+<section class="panel" aria-labelledby="curator-history-title">
+    <h2 id="curator-history-title">История назначений кураторов</h2>
+    {% if group.curator_assignments %}
+    {{ table_hint() }}
+    <div class="table-wrap" role="region" aria-label="История назначений кураторов" tabindex="0">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Куратор</th>
+                    <th scope="col">Начало</th>
+                    <th scope="col">Окончание</th>
+                    <th scope="col">Основание / примечание</th>
+                    <th scope="col">Статус</th>
+                    {% if can_assign %}<th scope="col">Действия</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for a in group.curator_assignments %}
+                <tr>
+                    <td>
+                        <strong>{{ a.curator.full_name }}</strong>
+                        {% if a.is_primary %}<div class="muted small">Основной куратор</div>{% endif %}
+                    </td>
+                    <td class="nowrap">{{ a.started_at.isoformat() }}</td>
+                    <td class="nowrap">{{ a.ended_at.isoformat() if a.ended_at else 'по настоящее время' }}</td>
+                    <td>{{ a.reason or '—' }}</td>
+                    <td class="nowrap">
+                        {% if a.is_active %}
+                        <span class="badge badge-success">действующий</span>
+                        {% else %}
+                        <span class="badge">завершено</span>
+                        {% endif %}
+                    </td>
+                    {% if can_assign %}
+                    <td class="nowrap">
+                        {% if a.is_active %}
+                        <form method="post" action="{{ url_for('groups.end_curator', group_id=group.id, assignment_id=a.id) }}" class="inline-form" data-confirm-title="Завершить назначение?" data-confirm="Завершить назначение куратора {{ a.curator.full_name }}? Запись останется в истории.">
+                            {{ csrf_field() }}
+                            {{ confirm_button('Завершить') }}
+                        </form>
+                        {% else %}
+                        <span class="muted small">В архиве</span>
+                        {% endif %}
+                    </td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p><strong>Кураторы этой группы ещё не назначались.</strong></p>
+    </div>
+    {% endif %}
+
+    {% if can_assign %}
+    <form method="post" action="{{ url_for('groups.assign_curator', group_id=group.id) }}" class="form-actions-top" id="curator-assign-form">
+        <h3>{{ 'Назначить или заменить основного куратора' if active_curator else 'Назначить основного куратора' }}</h3>
+        {{ csrf_field() }}
+        {{ error_summary(assignment_errors) }}
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="curator_user_id">Куратор</label>
+                <select {{ field_attrs("curator_user_id", assignment_errors) }} id="curator_user_id" name="curator_user_id" required>
+                    <option value="">— выберите сотрудника —</option>
+                    {% for m in curators %}
+                    <option value="{{ m.user_id }}"{% if assignment_form.get('curator_user_id') == (m.user_id|string) %} selected{% endif %}>{{ m.user.full_name }} ({{ m.user.username }})</option>
+                    {% endfor %}
+                </select>
+                {{ field_error("curator_user_id", assignment_errors) }}
+            </div>
+            <div class="form-field">
+                <label for="started_at">Дата начала</label>
+                <input {{ field_attrs("started_at", assignment_errors) }} id="started_at" name="started_at" type="date" value="{{ assignment_form.get('started_at', today_iso) }}" required>
+                {{ field_error("started_at", assignment_errors) }}
+            </div>
+            <div class="form-field">
+                <label for="ended_at">Дата окончания (необязательно)</label>
+                <input {{ field_attrs("ended_at", assignment_errors) }} id="ended_at" name="ended_at" type="date" value="{{ assignment_form.get('ended_at', '') }}">
+                {{ field_error("ended_at", assignment_errors) }}
+            </div>
+            <div class="form-field">
+                <label for="reason">Основание / примечание</label>
+                <input {{ field_attrs("reason", assignment_errors) }} id="reason" name="reason" value="{{ assignment_form.get('reason', '') }}" maxlength="300">
+                {{ field_error("reason", assignment_errors) }}
+            </div>
+            {% if active_curator %}
+            <div class="form-field is-wide">
+                <label class="form-check">
+                    <input type="checkbox" id="replace_current" name="replace_current" value="1"{% if assignment_form.get('replace_current') == '1' %} checked{% endif %}>
+                    Заменить действующего куратора ({{ active_curator.curator.full_name }}) и сохранить его в истории
+                </label>
+            </div>
+            {% endif %}
+        </div>
+        <div class="form-actions">
+            <button type="submit" class="btn">Назначить куратора</button>
+        </div>
+    </form>
+    {% endif %}
+</section>
+{% endblock %}

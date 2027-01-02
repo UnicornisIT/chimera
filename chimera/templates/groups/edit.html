@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, division_options, field_attrs, field_error, error_summary with context %}
+{% block title %}Изменить группу {{ group.name }}{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ group.name }}</h1>
+        <p class="muted">Редактирование карточки учебной группы</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('groups.detail', group_id=group.id) }}">К карточке</a>
+    </div>
+</div>
+
+<form method="post" class="panel">
+    <h2>Основные параметры</h2>
+    {{ csrf_field() }}
+    {{ error_summary(errors) }}
+    <div class="form-grid">
+        <div class="form-field">
+            <label for="name">Название группы</label>
+            <input {{ field_attrs("name", errors) }} id="name" name="name" value="{{ form.get('name', group.name) }}" required maxlength="120">
+            {{ field_error("name", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="division_id">{{ t.division }}</label>
+            <select {{ field_attrs("division_id", errors) }} id="division_id" name="division_id" required>
+                {{ division_options(divisions, (form.get('division_id')|int if form.get('division_id') else group.division_id), '— выберите —') }}
+            </select>
+            {{ field_error("division_id", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="program_id">{{ t.program }}</label>
+            <select {{ field_attrs("program_id", errors) }} id="program_id" name="program_id" required>
+                <option value="">— выберите —</option>
+                {% set sel_prog = form.get('program_id')|int if form.get('program_id') else group.program_id %}
+                {% for p in programs %}
+                <option value="{{ p.id }}"{% if sel_prog == p.id %} selected{% endif %}>{{ p.code }} {{ p.name }}</option>
+                {% endfor %}
+            </select>
+            {{ field_error("program_id", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="study_form_id">Форма обучения</label>
+            <select {{ field_attrs("study_form_id", errors) }} id="study_form_id" name="study_form_id">
+                <option value="">— не выбрана —</option>
+                {% set sel_form = form.get('study_form_id')|int if form.get('study_form_id') else (group.study_form_id or 0) %}
+                {% for item in study_forms %}
+                <option value="{{ item.id }}"{% if sel_form == item.id %} selected{% endif %}>{{ item.name }}</option>
+                {% endfor %}
+            </select>
+            {{ field_error("study_form_id", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="default_study_basis_id">Шаблон основы обучения</label>
+            <select {{ field_attrs("default_study_basis_id", errors) }} id="default_study_basis_id" name="default_study_basis_id">
+                <option value="">— не задан —</option>
+                {% set sel_basis = form.get('default_study_basis_id')|int if form.get('default_study_basis_id') else (group.default_study_basis_id or 0) %}
+                {% for item in study_bases %}
+                <option value="{{ item.id }}"{% if sel_basis == item.id %} selected{% endif %}>{{ item.name }}</option>
+                {% endfor %}
+            </select>
+            {{ field_error("default_study_basis_id", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="admission_year">Год поступления</label>
+            <input {{ field_attrs("admission_year", errors) }} id="admission_year" name="admission_year" type="number" min="1950" max="2100" value="{{ form.get('admission_year', group.admission_year) }}" required>
+            {{ field_error("admission_year", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="graduation_year">Плановый год выпуска</label>
+            <input {{ field_attrs("graduation_year", errors) }} id="graduation_year" name="graduation_year" type="number" min="1950" max="2110" value="{{ form.get('graduation_year', group.graduation_year) }}" required>
+            {{ field_error("graduation_year", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="course_override">Корректировка курса (необязательно)</label>
+            <input {{ field_attrs("course_override", errors) }} id="course_override" name="course_override" type="number" min="1" max="8" value="{{ form.get('course_override', group.course_override if group.course_override is not none else '') }}">
+            {{ field_error("course_override", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="course_override_note">Причина корректировки курса</label>
+            <input {{ field_attrs("course_override_note", errors) }} id="course_override_note" name="course_override_note" value="{{ form.get('course_override_note', group.course_override_note or '') }}" maxlength="300">
+            {{ field_error("course_override_note", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="starosta_user_id">Староста (если учётная запись создана)</label>
+            <select {{ field_attrs("starosta_user_id", errors) }} id="starosta_user_id" name="starosta_user_id">
+                <option value="">— не назначен —</option>
+                {% set sel_star = form.get('starosta_user_id')|int if form.get('starosta_user_id') else (group.starosta_user_id or 0) %}
+                {% for m in starostas %}
+                <option value="{{ m.user_id }}"{% if sel_star == m.user_id %} selected{% endif %}>{{ m.user.full_name }}</option>
+                {% endfor %}
+            </select>
+            {{ field_error("starosta_user_id", errors) }}
+        </div>
+        <div class="form-field">
+            <label class="form-check">
+                <input type="checkbox" id="is_archived" name="is_archived" value="1"{% if (form.get('is_archived') == '1' if request.method == 'POST' else group.is_archived) %} checked{% endif %}>
+                Архивная группа
+            </label>
+        </div>
+        <div class="form-field is-wide">
+            <label for="notes">Примечание</label>
+            <textarea {{ field_attrs("notes", errors) }} id="notes" name="notes" maxlength="2000">{{ form.get('notes', group.notes or '') }}</textarea>
+            {{ field_error("notes", errors) }}
+        </div>
+    </div>
+    <div class="form-actions">
+        <button type="submit" class="btn">Сохранить</button>
+    </div>
+</form>
+{% endblock %}

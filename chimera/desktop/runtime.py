@@ -54,6 +54,7 @@ _REQUIRED_MIGRATIONS: tuple[str, ...] = (
     "versions/20270101_0002_oidc_identities.py",
     "versions/20270102_0003_flexible_permissions.py",
     "versions/20270102_0004_academic_dictionaries.py",
+    "versions/20270102_0005_study_groups.py",
 )
 
 _REQUIRED_STATIC_FILES: tuple[str, ...] = (

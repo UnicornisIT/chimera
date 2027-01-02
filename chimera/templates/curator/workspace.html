@@ -27,12 +27,25 @@
 
 <section class="panel" aria-labelledby="assigned-groups-title">
     <h2 id="assigned-groups-title">Закреплённые учебные группы</h2>
-    {% if summary.assigned_count %}
-    <p>Назначено групп: <strong>{{ summary.assigned_count }}</strong>.</p>
+    {% if assigned_groups %}
+    <p>Назначено групп: <strong>{{ assigned_groups|length }}</strong>.</p>
+    <div class="card-grid">
+        {% for group in assigned_groups %}
+        <a class="module-card" href="{{ url_for('groups.detail', group_id=group.id) }}">
+            <h3>{{ group.name }}</h3>
+            <p class="muted small">{{ group.division.name }} · {{ group.program.code }} {{ group.program.name }}</p>
+            {% if group.is_archived %}
+            <span class="badge badge-warning">архив</span>
+            {% else %}
+            <span class="badge badge-success">действующая</span>
+            {% endif %}
+        </a>
+        {% endfor %}
+    </div>
     {% else %}
     <div class="empty-state">
         <p><strong>За вами пока не закреплено ни одной учебной группы.</strong></p>
-        <p class="muted small">После появления раздела учебных групп здесь отобразятся только ваши группы. Доступ к чужим группам и карточкам студентов ограничен автоматически.</p>
+        <p class="muted small">Здесь отображаются только ваши действующие закреплённые группы. Доступ к чужим группам и карточкам ограничен автоматически.</p>
     </div>
     {% endif %}
 </section>

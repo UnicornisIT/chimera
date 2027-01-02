@@ -102,14 +102,17 @@ def create_app(settings: Settings | None = None, *, setup_token: str | None = No
     _register_template_helpers(app)
     _register_error_handlers(app)
 
+    from chimera.services import groups as _groups_service  # noqa: F401
     from chimera.web.admin import bp as admin_bp
     from chimera.web.auth import bp as auth_bp
+    from chimera.web.groups import bp as groups_bp
     from chimera.web.main import bp as main_bp
     from chimera.web.references import bp as references_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(groups_bp)
     app.register_blueprint(references_bp)
     return app
 
