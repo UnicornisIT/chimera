@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, division_options, field_attrs, field_error, error_summary with context %}
+{% block title %}Изменить: {{ program.code }}{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ program.code }} {{ program.name }}</h1>
+        <p class="muted">Редактирование параметров в текущей организации</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('main.programs_manage') }}">К списку</a>
+    </div>
+</div>
+
+<form method="post" class="panel">
+    <h2>Параметры</h2>
+    {{ csrf_field() }}
+    {{ error_summary(errors) }}
+    <div class="form-grid">
+        <div class="form-field">
+            <label for="code">Код</label>
+            <input {{ field_attrs("code", errors) }} id="code" name="code" value="{{ form.get('code', program.code) }}" required maxlength="64">
+            {{ field_error("code", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="name">Название</label>
+            <input {{ field_attrs("name", errors) }} id="name" name="name" value="{{ form.get('name', program.name) }}" required maxlength="300">
+            {{ field_error("name", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="short_name">Сокращение</label>
+            <input {{ field_attrs("short_name", errors) }} id="short_name" name="short_name" value="{{ form.get('short_name', program.short_name or '') }}" maxlength="100">
+            {{ field_error("short_name", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="division_id">{{ t.division }}</label>
+            <select {{ field_attrs("division_id", errors) }} id="division_id" name="division_id">
+                {{ division_options(divisions, selected_division) }}
+            </select>
+            {{ field_error("division_id", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="qualification">Квалификация</label>
+            <input {{ field_attrs("qualification", errors) }} id="qualification" name="qualification" value="{{ form.get('qualification', program.qualification or '') }}" maxlength="200">
+            {{ field_error("qualification", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="valid_from">Действует с</label>
+            <input {{ field_attrs("valid_from", errors) }} id="valid_from" name="valid_from" type="date" value="{{ form.get('valid_from', program.valid_from.isoformat() if program.valid_from else '') }}">
+            {{ field_error("valid_from", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="valid_to">Действует по</label>
+            <input {{ field_attrs("valid_to", errors) }} id="valid_to" name="valid_to" type="date" value="{{ form.get('valid_to', program.valid_to.isoformat() if program.valid_to else '') }}">
+            {{ field_error("valid_to", errors) }}
+        </div>
+        <div class="form-field">
+            <label class="form-check">
+                <input {{ field_attrs("is_active", errors) }} type="checkbox" id="is_active" name="is_active" value="1"{% if (form.get("is_active") == "1" if request.method == "POST" else program.is_active) %} checked{% endif %}>
+                Активна (доступна для новых записей)
+            </label>
+            {{ field_error("is_active", errors) }}
+        </div>
+    </div>
+    <div class="form-actions">
+        <button type="submit" class="btn">Сохранить</button>
+    </div>
+</form>
+{% endblock %}

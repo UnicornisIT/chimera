@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, field_attrs, field_error, error_summary with context %}
+{% block title %}Изменить: {{ item.name }}{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ item.name }}</h1>
+        <p class="muted">{{ meta.title }} · код: {{ item.code }}</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('references.items', slug=slug) }}">К списку</a>
+    </div>
+</div>
+
+<form method="post" class="panel">
+    <h2>Параметры значения</h2>
+    {{ csrf_field() }}
+    {{ error_summary(errors) }}
+    <div class="form-grid">
+        <div class="form-field">
+            <label for="code">Код</label>
+            <input {{ field_attrs("code", errors) }} id="code" name="code" value="{{ form.get('code', item.code) }}" required maxlength="64">
+            {{ field_error("code", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="name">Название</label>
+            <input {{ field_attrs("name", errors) }} id="name" name="name" value="{{ form.get('name', item.name) }}" required maxlength="200">
+            {{ field_error("name", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="sort_order">Порядок</label>
+            <input {{ field_attrs("sort_order", errors) }} id="sort_order" name="sort_order" type="number" min="0" value="{{ form.get('sort_order', item.sort_order) }}">
+            {{ field_error("sort_order", errors) }}
+        </div>
+        <div class="form-field">
+            <label class="form-check">
+                <input type="checkbox" id="is_active" name="is_active" value="1"{% if (form.get('is_active') == '1' if request.method == 'POST' else item.is_active) %} checked{% endif %}>
+                Активно (доступно для новых записей)
+            </label>
+        </div>
+        <div class="form-field is-wide">
+            <label for="description">Описание</label>
+            <textarea {{ field_attrs("description", errors) }} id="description" name="description" maxlength="1000">{{ form.get('description', item.description or '') }}</textarea>
+            {{ field_error("description", errors) }}
+        </div>
+    </div>
+    <div class="form-actions">
+        <button type="submit" class="btn">Сохранить</button>
+    </div>
+</form>
+{% endblock %}

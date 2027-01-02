@@ -21,12 +21,14 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from chimera.core.access import resolve_object_scope
 from chimera.core.config import ConfigError
-from chimera.core.context import ServiceError
+from chimera.core.context import FieldErrors, ServiceError
 from chimera.core.permissions import Permission, Role, WorkspaceMode
 from chimera.services import auth as auth_service
 from chimera.services import dashboard as dashboard_service
 from chimera.services import impersonation
+from chimera.services import organizations as org_service
 from chimera.services import permissions as permissions_service
+from chimera.services import references as ref_service
 from chimera.services import workspace as workspace_service
 from chimera.web.context import (
     SESSION_ACT_AS,
@@ -91,11 +93,35 @@ def groups_manage() -> Any:
     return render_template("groups/manage.html", access=access)
 
 
-@bp.get("/programs/manage")
+@bp.route("/programs/manage", methods=["GET", "POST"])
 @permission_required(Permission.PROGRAMS_MANAGE)
 def programs_manage() -> Any:
-    permissions_service.program_management_access(ctx())
-    return render_template("programs/manage.html")
+    from chimera.web.references import program_form_data
+
+    current = ctx()
+    permissions_service.program_management_access(current)
+    errors: dict[str, str] = {}
+    if request.method == "POST":
+        try:
+            ref_service.create_program(current, program_form_data())
+        except ServiceError as exc:
+            db().rollback()
+            if isinstance(exc, FieldErrors):
+                errors = exc.errors
+            else:
+                flash(str(exc), "error")
+        else:
+            db().commit()
+            flash("Запись добавлена.", "success")
+            return redirect(url_for("main.programs_manage"))
+    return render_template(
+        "programs/manage.html",
+        programs=ref_service.list_programs(current),
+        divisions=org_service.list_divisions(current, include_inactive=False),
+        form=request.form,
+        errors=errors,
+        selected_division=form_int("division_id"),
+    )
 
 
 @bp.post("/workspace/curator")

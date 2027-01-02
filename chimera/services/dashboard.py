@@ -35,7 +35,8 @@ def module_cards(ctx: ServiceContext, terms: Terms) -> list[ModuleCard]:
         ModuleCard(
             get_feature("references"),
             "Справочники",
-            f"{terms.program.nom_pl}, учебные годы, типовые формулировки.",
+            f"{terms.program.nom_pl}, учебные годы, формы и основы обучения.",
+            "references.index" if ctx.can(Permission.REFERENCES_VIEW) else None,
         ),
         ModuleCard(get_feature("import"), "Импорт таблиц", get_feature("import").description),
     ]

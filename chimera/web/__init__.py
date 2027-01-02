@@ -105,10 +105,12 @@ def create_app(settings: Settings | None = None, *, setup_token: str | None = No
     from chimera.web.admin import bp as admin_bp
     from chimera.web.auth import bp as auth_bp
     from chimera.web.main import bp as main_bp
+    from chimera.web.references import bp as references_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(main_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(references_bp)
     return app
 
 

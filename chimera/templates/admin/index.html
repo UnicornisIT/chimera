@@ -65,6 +65,12 @@
         <p>Настройка управляемых прав на группы, назначения и программы в организации.</p>
     </a>
     {% endif %}
+    {% if ctx.can(P.REFERENCES_MANAGE) %}
+    <a class="module-card" href="{{ url_for('references.index') }}">
+        <h2>Справочники и календарь</h2>
+        <p>{{ t.program.nom_pl }}, учебные годы, периоды, формы и основы обучения.</p>
+    </a>
+    {% endif %}
     {% if ctx.can(P.REQUESTS_APPROVE) %}
     <a class="module-card" href="{{ url_for('admin.requests') }}">
         <h2>Заявки на доступ</h2>

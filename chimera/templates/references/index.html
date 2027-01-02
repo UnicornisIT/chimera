@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Справочники{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Справочники и календарь</h1>
+        <p class="muted">{{ t.program.nom_pl }}, учебные годы, периоды, формы и основы обучения организации</p>
+    </div>
+    <div class="page-actions">
+        {% if ctx.can(P.PROGRAMS_MANAGE) %}
+        <a class="btn" href="{{ url_for('main.programs_manage') }}">Управление {{ t.program.gen_pl }}</a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card-grid">
+    <a class="module-card" href="{{ url_for('references.programs') }}">
+        <h2>{{ t.program.nom_pl }}</h2>
+        <p>Коды, наименования, {{ t.division.lower }}, квалификация и период действия.</p>
+        <span class="badge badge-info">Записей: {{ programs_count }}</span>
+    </a>
+    <a class="module-card" href="{{ url_for('references.calendar') }}">
+        <h2>Учебный календарь</h2>
+        <p>Учебные годы организации и их периоды (семестры, модули, практики).</p>
+        <span class="badge badge-info">Лет: {{ years_count }}</span>
+    </a>
+    <a class="module-card" href="{{ url_for('references.items', slug='study-forms') }}">
+        <h2>Формы обучения</h2>
+        <p>Очная, очно-заочная, заочная и иные формы обучения.</p>
+        <span class="badge badge-info">Записей: {{ study_forms_count }}</span>
+    </a>
+    <a class="module-card" href="{{ url_for('references.items', slug='study-bases') }}">
+        <h2>Основы обучения</h2>
+        <p>Бюджет, договор (платное), целевое обучение и другие основания.</p>
+        <span class="badge badge-info">Записей: {{ study_bases_count }}</span>
+    </a>
+</div>
+
+<section class="panel form-actions-top" aria-labelledby="reserved-refs-title">
+    <h2 id="reserved-refs-title">Справочники для следующих модулей</h2>
+    <p class="muted small">Эти категории уже подключены к единому справочному хранилищу организации. Экраны редактирования появятся вместе с соответствующими модулями.</p>
+    <div class="table-wrap" role="region" aria-label="Зарезервированные справочники" tabindex="0">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Справочник</th>
+                    <th scope="col">Назначение</th>
+                    <th scope="col">Записей</th>
+                    <th scope="col">Статус</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for meta in reserved_kinds %}
+                <tr>
+                    <td><strong>{{ meta.title }}</strong></td>
+                    <td>{{ meta.description }}</td>
+                    <td class="nowrap">{{ counts[meta.kind] }}</td>
+                    <td class="nowrap"><span class="badge badge-warning">Скоро</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

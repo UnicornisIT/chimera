@@ -3,6 +3,14 @@
 from chimera.core.audit import AuditLog
 from chimera.models.organization import Division, DivisionKind, Organization
 from chimera.models.permissions import MembershipPermission, OrgRolePermission
+from chimera.models.references import (
+    AcademicPeriod,
+    AcademicPeriodKind,
+    AcademicProgram,
+    AcademicYear,
+    ReferenceItem,
+    ReferenceKind,
+)
 from chimera.models.user import (
     AccessRequest,
     AccessRequestStatus,
@@ -14,6 +22,10 @@ from chimera.models.user import (
 )
 
 __all__ = [
+    "AcademicPeriod",
+    "AcademicPeriodKind",
+    "AcademicProgram",
+    "AcademicYear",
     "AccessRequest",
     "AccessRequestStatus",
     "AuditLog",
@@ -24,6 +36,8 @@ __all__ = [
     "MembershipPermission",
     "OrgRolePermission",
     "Organization",
+    "ReferenceItem",
+    "ReferenceKind",
     "User",
     "UserIdentity",
     "UserStatus",

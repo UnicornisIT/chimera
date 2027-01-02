@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, field_attrs, field_error, error_summary, confirm_button, table_hint with context %}
+{% block title %}Учебный календарь{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Учебный календарь</h1>
+        <p class="muted">Единые учебные годы и периоды текущей организации</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('references.index') }}">К справочникам</a>
+    </div>
+</div>
+
+{% if years %}
+{% for year in years %}
+<section class="panel" aria-labelledby="year-title-{{ year.id }}">
+    <div class="page-header">
+        <div>
+            <h2 id="year-title-{{ year.id }}">{{ year.name }} <span class="muted small">({{ year.code }})</span></h2>
+            <p class="muted small">
+                {{ year.start_date.isoformat() }} — {{ year.end_date.isoformat() }}
+                {% if year.is_current %}<span class="badge badge-success">текущий</span>{% endif %}
+                {% if not year.is_active %}<span class="badge badge-warning">не используется</span>{% endif %}
+            </p>
+        </div>
+        {% if can_manage %}
+        <div class="page-actions">
+            <a class="btn btn-secondary" href="{{ url_for('references.year_edit', year_id=year.id) }}">Изменить год</a>
+            <form method="post" action="{{ url_for('references.year_delete', year_id=year.id) }}" class="inline-form" data-confirm-title="Удалить учебный год?" data-confirm="Удалить «{{ year.name }}»? Учебный год с периодами или ссылками удалить нельзя — деактивируйте его.">
+                {{ csrf_field() }}
+                {{ confirm_button('Удалить') }}
+            </form>
+        </div>
+        {% endif %}
+    </div>
+
+    {% if year.periods %}
+    {{ table_hint() }}
+    <div class="table-wrap" role="region" aria-label="Периоды {{ year.name }}" tabindex="0">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Код</th>
+                    <th scope="col">Название</th>
+                    <th scope="col">Вид</th>
+                    <th scope="col">Даты</th>
+                    <th scope="col">Статус</th>
+                    {% if can_manage %}<th scope="col">Действия</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for period in year.periods %}
+                <tr>
+                    <td class="nowrap"><strong>{{ period.code }}</strong></td>
+                    <td>{{ period.name }}</td>
+                    <td>{{ period_kind_labels[period.kind] }}</td>
+                    <td class="nowrap">{{ period.start_date.isoformat() }} — {{ period.end_date.isoformat() }}</td>
+                    <td class="nowrap">
+                        {% if period.is_active %}
+                        <span class="badge badge-success">активен</span>
+                        {% else %}
+                        <span class="badge badge-warning">не используется</span>
+                        {% endif %}
+                    </td>
+                    {% if can_manage %}
+                    <td class="nowrap">
+                        <a class="btn btn-secondary" href="{{ url_for('references.period_edit', period_id=period.id) }}">Изменить</a>
+                        <form method="post" action="{{ url_for('references.period_delete', period_id=period.id) }}" class="inline-form" data-confirm-title="Удалить учебный период?" data-confirm="Удалить период «{{ period.name }}»?">
+                            {{ csrf_field() }}
+                            {{ confirm_button('Удалить') }}
+                        </form>
+                    </td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p><strong>Периоды для этого учебного года пока не добавлены.</strong></p>
+    </div>
+    {% endif %}
+
+    {% if can_manage %}
+    {% set p_errs = period_errors if period_error_year_id == year.id else {} %}
+    {% set p_form = period_form if period_error_year_id == year.id else {} %}
+    <form method="post" action="{{ url_for('references.period_create', year_id=year.id) }}" class="form-actions-top">
+        <h3>Добавить период</h3>
+        {{ csrf_field() }}
+        {{ error_summary(p_errs) }}
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="p-code-{{ year.id }}">Код</label>
+                <input {{ field_attrs("code", p_errs) }} id="p-code-{{ year.id }}" name="code" value="{{ p_form.get('code', '') }}" required maxlength="32" placeholder="Например, S1">
+                {{ field_error("code", p_errs) }}
+            </div>
+            <div class="form-field">
+                <label for="p-name-{{ year.id }}">Название</label>
+                <input {{ field_attrs("name", p_errs) }} id="p-name-{{ year.id }}" name="name" value="{{ p_form.get('name', '') }}" required maxlength="120" placeholder="Например, 1 семестр">
+                {{ field_error("name", p_errs) }}
+            </div>
+            <div class="form-field">
+                <label for="p-kind-{{ year.id }}">Вид</label>
+                <select {{ field_attrs("kind", p_errs) }} id="p-kind-{{ year.id }}" name="kind">
+                    {% for kind in period_kinds %}
+                    <option value="{{ kind.value }}"{% if p_form.get('kind') == kind.value %} selected{% endif %}>{{ period_kind_labels[kind] }}</option>
+                    {% endfor %}
+                </select>
+                {{ field_error("kind", p_errs) }}
+            </div>
+            <div class="form-field">
+                <label for="p-start-{{ year.id }}">Дата начала</label>
+                <input {{ field_attrs("start_date", p_errs) }} id="p-start-{{ year.id }}" name="start_date" type="date" value="{{ p_form.get('start_date', year.start_date.isoformat()) }}" required>
+                {{ field_error("start_date", p_errs) }}
+            </div>
+            <div class="form-field">
+                <label for="p-end-{{ year.id }}">Дата окончания</label>
+                <input {{ field_attrs("end_date", p_errs) }} id="p-end-{{ year.id }}" name="end_date" type="date" value="{{ p_form.get('end_date', year.end_date.isoformat()) }}" required>
+                {{ field_error("end_date", p_errs) }}
+            </div>
+            <div class="form-field">
+                <label for="p-sort-{{ year.id }}">Порядок</label>
+                <input {{ field_attrs("sort_order", p_errs) }} id="p-sort-{{ year.id }}" name="sort_order" type="number" min="0" value="{{ p_form.get('sort_order', (year.periods|length) + 1) }}">
+                {{ field_error("sort_order", p_errs) }}
+            </div>
+            <input type="hidden" name="is_active" value="1">
+        </div>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-secondary">Добавить период</button>
+        </div>
+    </form>
+    {% endif %}
+</section>
+{% endfor %}
+{% else %}
+<section class="panel">
+    <div class="empty-state">
+        <p><strong>Учебные годы пока не созданы.</strong></p>
+        <p class="muted small">Создайте первый учебный год ниже — можно сразу сформировать два стандартных семестра.</p>
+    </div>
+</section>
+{% endif %}
+
+{% if can_manage %}
+<form method="post" action="{{ url_for('references.year_create') }}" class="panel" id="year-create-form">
+    <h2>Добавить учебный год</h2>
+    {{ csrf_field() }}
+    {{ error_summary(year_errors) }}
+    <div class="form-grid">
+        <div class="form-field">
+            <label for="code">Код</label>
+            <input {{ field_attrs("code", year_errors) }} id="code" name="code" value="{{ year_form.get('code', '') }}" required maxlength="32" placeholder="Например, 2026-2027">
+            {{ field_error("code", year_errors) }}
+        </div>
+        <div class="form-field">
+            <label for="name">Название</label>
+            <input {{ field_attrs("name", year_errors) }} id="name" name="name" value="{{ year_form.get('name', '') }}" required maxlength="120" placeholder="Например, 2026/2027 учебный год">
+            {{ field_error("name", year_errors) }}
+        </div>
+        <div class="form-field">
+            <label for="start_date">Дата начала</label>
+            <input {{ field_attrs("start_date", year_errors) }} id="start_date" name="start_date" type="date" value="{{ year_form.get('start_date', '') }}" required>
+            {{ field_error("start_date", year_errors) }}
+        </div>
+        <div class="form-field">
+            <label for="end_date">Дата окончания</label>
+            <input {{ field_attrs("end_date", year_errors) }} id="end_date" name="end_date" type="date" value="{{ year_form.get('end_date', '') }}" required>
+            {{ field_error("end_date", year_errors) }}
+        </div>
+        <div class="form-field">
+            <label class="form-check">
+                <input type="checkbox" id="is_current" name="is_current" value="1"{% if year_form.get('is_current') == '1' %} checked{% endif %}>
+                Сделать текущим учебным годом
+            </label>
+        </div>
+        <div class="form-field">
+            <label class="form-check">
+                <input type="checkbox" id="create_default_periods" name="create_default_periods" value="1"{% if year_form.get('create_default_periods') == '1' %} checked{% endif %}>
+                Создать 1 и 2 семестры автоматически
+            </label>
+        </div>
+        <input type="hidden" name="is_active" value="1">
+    </div>
+    <div class="form-actions">
+        <button type="submit" class="btn">Добавить учебный год</button>
+    </div>
+</form>
+{% endif %}
+{% endblock %}

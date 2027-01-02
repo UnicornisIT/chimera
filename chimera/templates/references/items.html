@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, field_attrs, field_error, error_summary, confirm_button, table_hint with context %}
+{% block title %}{{ meta.title }}{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ meta.title }}</h1>
+        <p class="muted">{{ meta.description }}</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('references.index') }}">К справочникам</a>
+    </div>
+</div>
+
+<section class="panel" aria-labelledby="items-list-title">
+    <h2 id="items-list-title">Значения справочника</h2>
+    {% if items %}
+    {{ table_hint() }}
+    <div class="table-wrap" role="region" aria-label="{{ meta.title }}" tabindex="0">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Код</th>
+                    <th scope="col">Название</th>
+                    <th scope="col">Порядок</th>
+                    <th scope="col">Статус</th>
+                    {% if can_manage %}<th scope="col">Действия</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in items %}
+                <tr>
+                    <td class="nowrap"><strong>{{ item.code }}</strong></td>
+                    <td>
+                        {{ item.name }}
+                        {% if item.description %}<div class="muted small">{{ item.description }}</div>{% endif %}
+                    </td>
+                    <td class="nowrap">{{ item.sort_order }}</td>
+                    <td class="nowrap">
+                        {% if item.is_active %}
+                        <span class="badge badge-success">действует</span>
+                        {% else %}
+                        <span class="badge badge-warning">не используется</span>
+                        {% endif %}
+                    </td>
+                    {% if can_manage %}
+                    <td class="nowrap">
+                        <a class="btn btn-secondary" href="{{ url_for('references.item_edit', slug=slug, item_id=item.id) }}">Изменить</a>
+                        <form method="post" action="{{ url_for('references.item_delete', slug=slug, item_id=item.id) }}" class="inline-form" data-confirm-title="Удалить значение?" data-confirm="Удалить «{{ item.name }}»? Используемые значения удалить нельзя.">
+                            {{ csrf_field() }}
+                            {{ confirm_button('Удалить') }}
+                        </form>
+                    </td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p><strong>В этом справочнике пока нет значений.</strong></p>
+    </div>
+    {% endif %}
+</section>
+
+{% if can_manage %}
+<form method="post" class="panel" id="item-create-form">
+    <h2>Добавить значение</h2>
+    {{ csrf_field() }}
+    {{ error_summary(errors) }}
+    <div class="form-grid">
+        <div class="form-field">
+            <label for="code">Код</label>
+            <input {{ field_attrs("code", errors) }} id="code" name="code" value="{{ form.get('code', '') }}" required maxlength="64">
+            {{ field_error("code", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="name">Название</label>
+            <input {{ field_attrs("name", errors) }} id="name" name="name" value="{{ form.get('name', '') }}" required maxlength="200">
+            {{ field_error("name", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="sort_order">Порядок</label>
+            <input {{ field_attrs("sort_order", errors) }} id="sort_order" name="sort_order" type="number" min="0" value="{{ form.get('sort_order', '100') }}">
+            {{ field_error("sort_order", errors) }}
+        </div>
+        <div class="form-field is-wide">
+            <label for="description">Описание</label>
+            <textarea {{ field_attrs("description", errors) }} id="description" name="description" maxlength="1000">{{ form.get('description', '') }}</textarea>
+            {{ field_error("description", errors) }}
+        </div>
+        <input type="hidden" name="is_active" value="1">
+    </div>
+    <div class="form-actions">
+        <button type="submit" class="btn">Добавить</button>
+    </div>
+</form>
+{% endif %}
+{% endblock %}

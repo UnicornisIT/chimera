@@ -69,8 +69,8 @@ _FEATURES = (
     Feature(
         "references",
         "Справочники",
-        FeatureStatus.PLANNED,
-        "Специальности, учебные годы, типовые формулировки.",
+        FeatureStatus.STABLE,
+        "Специальности, учебные годы, формы и основы обучения.",
     ),
     Feature(
         "import",
