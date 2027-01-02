@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import table_hint with context %}
+{% block title %}{{ t.program.nom_pl }}{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ t.program.nom_pl }}</h1>
+        <p class="muted">Коды, наименования и период действия в текущей организации</p>
+    </div>
+    <div class="page-actions">
+        {% if can_manage %}
+        <a class="btn" href="{{ url_for('main.programs_manage') }}">Управление</a>
+        {% endif %}
+        <a class="btn btn-secondary" href="{{ url_for('references.index') }}">К справочникам</a>
+    </div>
+</div>
+
+<section class="panel" aria-labelledby="programs-list-title">
+    <h2 id="programs-list-title">Список</h2>
+    {% if programs %}
+    {{ table_hint() }}
+    <div class="table-wrap" role="region" aria-label="{{ t.program.nom_pl }}" tabindex="0">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Код</th>
+                    <th scope="col">Название</th>
+                    <th scope="col">{{ t.division }}</th>
+                    <th scope="col">Период действия</th>
+                    <th scope="col">Статус</th>
+                    {% if can_manage %}<th scope="col">Действия</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in programs %}
+                <tr>
+                    <td class="nowrap"><strong>{{ item.code }}</strong></td>
+                    <td>
+                        {{ item.name }}
+                        {% if item.short_name %}<div class="muted small">{{ item.short_name }}</div>{% endif %}
+                        {% if item.qualification %}<div class="muted small">{{ item.qualification }}</div>{% endif %}
+                    </td>
+                    <td>{{ item.division.name if item.division else '—' }}</td>
+                    <td class="nowrap">
+                        {% if item.valid_from or item.valid_to %}
+                        {{ item.valid_from.isoformat() if item.valid_from else '…' }} — {{ item.valid_to.isoformat() if item.valid_to else '…' }}
+                        {% else %}
+                        —
+                        {% endif %}
+                    </td>
+                    <td class="nowrap">
+                        {% if item.is_active %}
+                        <span class="badge badge-success">действует</span>
+                        {% else %}
+                        <span class="badge badge-warning">не используется</span>
+                        {% endif %}
+                    </td>
+                    {% if can_manage %}
+                    <td class="nowrap">
+                        <a class="btn btn-secondary" href="{{ url_for('references.program_edit', program_id=item.id) }}">Изменить</a>
+                    </td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p><strong>Записи пока не добавлены.</strong></p>
+        {% if can_manage %}
+        <p class="muted small">Перейдите в раздел «Управление», чтобы добавить первую запись.</p>
+        {% endif %}
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

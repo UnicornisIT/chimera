@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, field_attrs, field_error, error_summary with context %}
+{% block title %}Изменить период{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ period.name }}</h1>
+        <p class="muted">{{ period.academic_year.name }} ({{ period.academic_year.start_date.isoformat() }} — {{ period.academic_year.end_date.isoformat() }})</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('references.calendar') }}">К календарю</a>
+    </div>
+</div>
+
+<form method="post" class="panel">
+    <h2>Параметры учебного периода</h2>
+    {{ csrf_field() }}
+    {{ error_summary(errors) }}
+    <div class="form-grid">
+        <div class="form-field">
+            <label for="code">Код</label>
+            <input {{ field_attrs("code", errors) }} id="code" name="code" value="{{ form.get('code', period.code) }}" required maxlength="32">
+            {{ field_error("code", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="name">Название</label>
+            <input {{ field_attrs("name", errors) }} id="name" name="name" value="{{ form.get('name', period.name) }}" required maxlength="120">
+            {{ field_error("name", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="kind">Вид</label>
+            <select {{ field_attrs("kind", errors) }} id="kind" name="kind">
+                {% set selected_kind = form.get('kind', period.kind.value) %}
+                {% for kind in period_kinds %}
+                <option value="{{ kind.value }}"{% if selected_kind == kind.value %} selected{% endif %}>{{ period_kind_labels[kind] }}</option>
+                {% endfor %}
+            </select>
+            {{ field_error("kind", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="start_date">Дата начала</label>
+            <input {{ field_attrs("start_date", errors) }} id="start_date" name="start_date" type="date" value="{{ form.get('start_date', period.start_date.isoformat()) }}" required>
+            {{ field_error("start_date", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="end_date">Дата окончания</label>
+            <input {{ field_attrs("end_date", errors) }} id="end_date" name="end_date" type="date" value="{{ form.get('end_date', period.end_date.isoformat()) }}" required>
+            {{ field_error("end_date", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="sort_order">Порядок</label>
+            <input {{ field_attrs("sort_order", errors) }} id="sort_order" name="sort_order" type="number" min="0" value="{{ form.get('sort_order', period.sort_order) }}">
+            {{ field_error("sort_order", errors) }}
+        </div>
+        <div class="form-field">
+            <label class="form-check">
+                <input type="checkbox" id="is_active" name="is_active" value="1"{% if (form.get('is_active') == '1' if request.method == 'POST' else period.is_active) %} checked{% endif %}>
+                Активен (доступен для новых записей)
+            </label>
+        </div>
+    </div>
+    <div class="form-actions">
+        <button type="submit" class="btn">Сохранить</button>
+    </div>
+</form>
+{% endblock %}

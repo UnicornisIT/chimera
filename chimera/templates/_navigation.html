@@ -59,6 +59,9 @@
         {% if ctx.can_any(P.GROUPS_CREATE, P.GROUPS_EDIT, P.GROUPS_ASSIGN_CURATOR) %}
         <li>{{ nav_link('main.groups_manage', 'Управление группами', icon='groups') }}</li>
         {% endif %}
+        {% if ctx.can(P.REFERENCES_VIEW) %}
+        <li>{{ nav_link('references.index', 'Справочники', ('references.programs', 'references.program_edit', 'references.calendar', 'references.year_edit', 'references.period_edit', 'references.items', 'references.item_edit'), icon='programs') }}</li>
+        {% endif %}
         {% if ctx.can(P.PROGRAMS_MANAGE) %}
         <li>{{ nav_link('main.programs_manage', 'Программы', icon='programs') }}</li>
         {% endif %}

@@ -1,21 +1,123 @@
 {% extends "base.html" %}
-{% block title %}Управление программами{% endblock %}
+{% from "_ui_macros.html" import csrf_field, division_options, field_attrs, field_error, error_summary, confirm_button, table_hint with context %}
+{% block title %}Управление: {{ t.program.nom_pl }}{% endblock %}
 {% block content %}
 <div class="page-header">
     <div>
-        <h1>Управление программами</h1>
-        <p class="muted">Раздел образовательных программ и специальностей текущей организации</p>
+        <h1>{{ t.program.nom_pl }}</h1>
+        <p class="muted">Добавление, редактирование и деактивация в текущей организации</p>
     </div>
     <div class="page-actions">
-        <a class="btn btn-secondary" href="{{ url_for('main.dashboard') }}">На главную</a>
+        <a class="btn btn-secondary" href="{{ url_for('references.index') }}">К справочникам</a>
     </div>
 </div>
 
-<section class="panel" aria-labelledby="programs-access-title">
-    <h2 id="programs-access-title">Справочник образовательных программ</h2>
-    <div class="empty-state">
-        <p><strong>Образовательные программы пока не добавлены.</strong></p>
-        <p class="muted small">Полномочия проверены на сервере. Управление программами и специальностями станет доступно в этом разделе после подключения учебных справочников.</p>
+<section class="panel" aria-labelledby="programs-manage-list-title">
+    <h2 id="programs-manage-list-title">Текущий перечень</h2>
+    {% if programs %}
+    {{ table_hint() }}
+    <div class="table-wrap" role="region" aria-label="{{ t.program.nom_pl }}" tabindex="0">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Код</th>
+                    <th scope="col">Название</th>
+                    <th scope="col">{{ t.division }}</th>
+                    <th scope="col">Период действия</th>
+                    <th scope="col">Статус</th>
+                    <th scope="col">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in programs %}
+                <tr>
+                    <td class="nowrap"><strong>{{ item.code }}</strong></td>
+                    <td>
+                        {{ item.name }}
+                        {% if item.short_name %}<div class="muted small">{{ item.short_name }}</div>{% endif %}
+                        {% if item.qualification %}<div class="muted small">{{ item.qualification }}</div>{% endif %}
+                    </td>
+                    <td>{{ item.division.name if item.division else '—' }}</td>
+                    <td class="nowrap">
+                        {% if item.valid_from or item.valid_to %}
+                        {{ item.valid_from.isoformat() if item.valid_from else '…' }} — {{ item.valid_to.isoformat() if item.valid_to else '…' }}
+                        {% else %}
+                        —
+                        {% endif %}
+                    </td>
+                    <td class="nowrap">
+                        {% if item.is_active %}
+                        <span class="badge badge-success">действует</span>
+                        {% else %}
+                        <span class="badge badge-warning">не используется</span>
+                        {% endif %}
+                    </td>
+                    <td class="nowrap">
+                        <a class="btn btn-secondary" href="{{ url_for('references.program_edit', program_id=item.id) }}">Изменить</a>
+                        <form method="post" action="{{ url_for('references.program_delete', program_id=item.id) }}" class="inline-form" data-confirm-title="Удалить запись?" data-confirm="Удалить «{{ item.code }} {{ item.name }}»? Если запись используется в исторических данных, удаление будет заблокировано.">
+                            {{ csrf_field() }}
+                            {{ confirm_button('Удалить') }}
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
     </div>
+    {% else %}
+    <div class="empty-state">
+        <p><strong>Записи пока не добавлены.</strong></p>
+        <p class="muted small">Заполните форму ниже, чтобы добавить первую запись с уникальным кодом.</p>
+    </div>
+    {% endif %}
 </section>
+
+<form method="post" class="panel" id="program-create-form">
+    <h2>Добавить запись</h2>
+    {{ csrf_field() }}
+    {{ error_summary(errors) }}
+    <div class="form-grid">
+        <div class="form-field">
+            <label for="code">Код</label>
+            <input {{ field_attrs("code", errors) }} id="code" name="code" value="{{ form.get('code', '') }}" required maxlength="64" placeholder="Например, 34.02.01">
+            {{ field_error("code", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="name">Название</label>
+            <input {{ field_attrs("name", errors) }} id="name" name="name" value="{{ form.get('name', '') }}" required maxlength="300" placeholder="Полное наименование">
+            {{ field_error("name", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="short_name">Сокращение</label>
+            <input {{ field_attrs("short_name", errors) }} id="short_name" name="short_name" value="{{ form.get('short_name', '') }}" maxlength="100">
+            {{ field_error("short_name", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="division_id">{{ t.division }}</label>
+            <select {{ field_attrs("division_id", errors) }} id="division_id" name="division_id">
+                {{ division_options(divisions, selected_division) }}
+            </select>
+            {{ field_error("division_id", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="qualification">Квалификация</label>
+            <input {{ field_attrs("qualification", errors) }} id="qualification" name="qualification" value="{{ form.get('qualification', '') }}" maxlength="200">
+            {{ field_error("qualification", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="valid_from">Действует с</label>
+            <input {{ field_attrs("valid_from", errors) }} id="valid_from" name="valid_from" type="date" value="{{ form.get('valid_from', '') }}">
+            {{ field_error("valid_from", errors) }}
+        </div>
+        <div class="form-field">
+            <label for="valid_to">Действует по</label>
+            <input {{ field_attrs("valid_to", errors) }} id="valid_to" name="valid_to" type="date" value="{{ form.get('valid_to', '') }}">
+            {{ field_error("valid_to", errors) }}
+        </div>
+        <input type="hidden" name="is_active" value="1">
+    </div>
+    <div class="form-actions">
+        <button type="submit" class="btn">Добавить</button>
+    </div>
+</form>
 {% endblock %}
