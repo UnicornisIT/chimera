@@ -45,12 +45,15 @@
 {% endmacro %}
 
 <nav class="main-nav" id="app-sidebar" aria-label="Основная навигация">
-    <a href="{{ url_for('main.dashboard') }}" class="nav-brand" aria-label="{{ app_metadata.name }}, главная страница">
+    <a href="{{ url_for('admin.index') if ctx.can(P.USERS_MANAGE) else url_for('main.dashboard') }}" class="nav-brand" aria-label="{{ app_metadata.name }}, главная страница">
         <img class="nav-brand-logo" src="{{ url_for('static', filename='images/chimera-logo-dark.png') }}" width="1937" height="453" alt="">
     </a>
     <ul class="sidebar-list">
         {% if ctx.can(P.DASHBOARD_VIEW) %}
         <li>{{ nav_link('main.dashboard', 'Главная', icon='home') }}</li>
+        {% endif %}
+        {% if ctx.can(P.STUDENTS_EDIT) %}
+        <li>{{ nav_link('main.curator_workspace', 'Моё рабочее место куратора' if ctx.is_own_curator_mode else 'Рабочее место куратора', icon='groups') }}</li>
         {% endif %}
         {{ nav_group('Управление', management, 'nav-management') }}
         {{ nav_group('Системные операции', system, 'nav-system') }}

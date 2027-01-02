@@ -1,9 +1,49 @@
 {% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field with context %}
 {% block title %}Управление{% endblock %}
 {% block content %}
 <div class="page-header">
-    <h1>Управление</h1>
+    <div>
+        <h1>Управление</h1>
+        <p class="muted">Административная панель организации</p>
+    </div>
+    {% if can_enter_own_curator %}
+    <div class="page-actions">
+        <form method="post" action="{{ url_for('main.enter_curator_workspace') }}">
+            {{ csrf_field() }}
+            <button type="submit" class="btn btn-secondary">Моё рабочее место куратора</button>
+        </form>
+    </div>
+    {% endif %}
 </div>
+{% if can_enter_own_curator %}
+<section class="panel workspace-switch-panel" aria-labelledby="workspace-switch-title">
+    <h2 id="workspace-switch-title">Режимы работы вашей учётной записи</h2>
+    <div class="workspace-switch-grid">
+        <div class="workspace-switch-card">
+            <h3>Моё рабочее место куратора</h3>
+            <p class="muted small">
+                {% if own_curator_summary.assigned_count %}
+                Закреплено групп: {{ own_curator_summary.assigned_count }}.
+                {% else %}
+                Закреплённых учебных групп пока нет. Переключение откроет пустое рабочее место без доступа к чужим данным.
+                {% endif %}
+            </p>
+            <form method="post" action="{{ url_for('main.enter_curator_workspace') }}">
+                {{ csrf_field() }}
+                <button type="submit" class="btn">Перейти в моё рабочее место куратора</button>
+            </form>
+        </div>
+        {% if ctx.can(P.ROLE_ACT_AS) %}
+        <div class="workspace-switch-card">
+            <h3>Диагностика: «Работать как…»</h3>
+            <p class="muted small">Отдельный режим просмотра интерфейса от имени другого сотрудника с яркой плашкой и полным журналом аудита.</p>
+            <a class="btn btn-secondary" href="{{ url_for('admin.act_as') }}">Открыть режим диагностики</a>
+        </div>
+        {% endif %}
+    </div>
+</section>
+{% endif %}
 <div class="card-grid">
     {% if ctx.can(P.ORG_MANAGE) %}
     <a class="module-card" href="{{ url_for('admin.organizations') }}">

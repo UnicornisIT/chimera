@@ -24,6 +24,7 @@ from chimera.core import audit
 from chimera.core.config import AppMode, OidcAuthMode, Settings
 from chimera.core.context import FieldErrors, ServiceError
 from chimera.core.security import PASSWORD_MIN_LENGTH, is_oidc_only_password
+from chimera.models import User
 from chimera.services import auth as auth_service
 from chimera.services import oidc as oidc_service
 from chimera.services.oidc_client import (
@@ -38,6 +39,7 @@ from chimera.web.context import (
     client_ip,
     ctx,
     db,
+    default_home_url,
     form_int,
     login_required,
     login_user,
@@ -66,6 +68,12 @@ def _safe_next(target: str | None) -> str | None:
     return target
 
 
+def _post_login_redirect(user: User, next_target: str | None) -> Any:
+    if next_target and next_target != "/":
+        return redirect(next_target)
+    return redirect(default_home_url(user))
+
+
 @bp.get("/auth/oidc/metadata")
 def oidc_metadata() -> Any:
     settings = _settings()
@@ -86,7 +94,7 @@ def oidc_metadata() -> Any:
 @bp.route("/login", methods=["GET", "POST"])
 def login() -> Any:
     if state().user is not None:
-        return redirect(url_for("main.dashboard"))
+        return redirect(default_home_url())
     settings = _settings()
     next_target = _safe_next(request.args.get("next"))
     oidc_required = settings.oidc_enabled and settings.oidc_auth_mode is OidcAuthMode.OIDC_REQUIRED
@@ -121,7 +129,7 @@ def login() -> Any:
             login_user(user, auth_method="local")
             if user.must_change_password:
                 return redirect(url_for("auth.change_password"))
-            return redirect(next_target or url_for("main.dashboard"))
+            return _post_login_redirect(user, next_target)
     return render_template("auth/login.html", username=username, next_target=next_target)
 
 
@@ -131,7 +139,7 @@ def oidc_login() -> Any:
     if oidc_client is None:
         abort(404)
     if state().user is not None:
-        return redirect(url_for("main.dashboard"))
+        return redirect(default_home_url())
     next_target = _safe_next(request.args.get("next"))
     try:
         auth_req = oidc_client.create_authorization_request()
@@ -244,7 +252,7 @@ def oidc_callback() -> Any:
     session_db.commit()
     login_user(user, auth_method="oidc")
     next_target = _safe_next(flow.get("next") if isinstance(flow.get("next"), str) else None)
-    return redirect(next_target or url_for("main.dashboard"))
+    return _post_login_redirect(user, next_target)
 
 
 @bp.post("/auth/oidc/backchannel-logout")
@@ -283,7 +291,7 @@ def emergency_login() -> Any:
     if settings.mode is not AppMode.SERVER or not settings.break_glass_enabled:
         abort(404)
     if state().user is not None:
-        return redirect(url_for("main.dashboard"))
+        return redirect(default_home_url())
     username = request.form.get("username", "")
     if request.method == "POST":
         session_db = db()
@@ -302,7 +310,7 @@ def emergency_login() -> Any:
             session_db.commit()
             login_user(user, auth_method="break_glass")
             flash("Выполнен аварийный вход администратора.", "warning")
-            return redirect(url_for("main.dashboard"))
+            return _post_login_redirect(user, None)
     return render_template("auth/emergency_login.html", username=username)
 
 
@@ -335,7 +343,7 @@ def register() -> Any:
             ),
         )
     if state().user is not None:
-        return redirect(url_for("main.dashboard"))
+        return redirect(default_home_url())
     session_db = db()
     organizations = auth_service.registration_organizations(session_db)
     form = request.form
@@ -404,7 +412,7 @@ def change_password() -> Any:
                 db().commit()
                 refresh_auth_version(user)
                 flash("Пароль изменён.", "success")
-                return redirect(url_for("main.dashboard"))
+                return redirect(default_home_url(user))
     return render_template(
         "auth/change_password.html",
         forced=user.must_change_password,

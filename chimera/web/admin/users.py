@@ -16,6 +16,7 @@ from chimera.services import users as users_service
 from chimera.web.admin import bp
 from chimera.web.context import (
     SESSION_ACT_AS,
+    SESSION_WORKSPACE_MODE,
     ctx,
     db,
     form_bool,
@@ -271,6 +272,7 @@ def act_as() -> Any:
             flash(str(exc), "error")
         else:
             db().commit()
+            session.pop(SESSION_WORKSPACE_MODE, None)
             session[SESSION_ACT_AS] = acting.to_session()
             flash(f"Вы работаете как: {acting.label}.", "info")
             return redirect(url_for("main.dashboard"))

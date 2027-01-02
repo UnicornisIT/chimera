@@ -14,7 +14,8 @@ chimera/
     db.py               движок, сессии, базовый класс моделей, UTC-время, PRAGMA SQLite
     tenancy.py          изоляция организаций: ORM-фильтр и проверка при сохранении
     context.py          ServiceContext: пользователь, организация, роль; ошибки сервисов
-    permissions.py      роли и матрица разрешений
+    permissions.py      роли, режимы рабочего пространства и матрица разрешений
+    access.py           контракт объектных разрешений fail-closed
     audit.py            таблица audit_log, снимки и diff было/стало
     crypto.py           Fernet-шифрование полей, EncryptedString, слепой индекс
     security.py         пароли, CSRF, заголовки безопасности и CSP
@@ -29,6 +30,7 @@ chimera/
     user.py             User, Membership, AccessRequest, LoginAttempt
   services/             бизнес-логика без Flask
     auth.py             вход, пароли, регистрация, начальный администратор, Break-Glass
+    workspace.py        переключение собственного рабочего места администратора и куратора
     oidc_client.py      OIDC Discovery, PKCE S256, проверка JWKS/JWT и logout_token
     oidc.py             вход по (issuer, sub), привязки и Back-Channel Logout
     organizations.py    организации и подразделения
@@ -66,7 +68,7 @@ desktop/                упаковка PyInstaller, Inno Setup, sign_windows_b
 deploy/                 Dockerfile, docker-compose (base + https overlay), idp/ (тестовый Keycloak), nginx, systemd, шрифты
 tests/                  pytest; фикстуры с Faker ru_RU
 scripts/                служебные проверки (check_forbidden_files.py, check_server_deploy.py, check_idp_deploy.py, verify_sso_e2e.py)
-docs/                   документация (включая desktop-updates.md, server-lan-https.md, idp-test-deploy.md, oidc-server-chimera.md, sso-end-to-end.md, database-parity.md)
+docs/                   документация (включая desktop-updates.md, server-lan-https.md, idp-test-deploy.md, oidc-server-chimera.md, sso-end-to-end.md, admin-curator-workspace.md, database-parity.md)
   adr/                  архитектурные решения (ADR-0001-desktop-update-trust.md, ADR-0002-oidc-sso-server-manticore.md)
 ```
 

@@ -42,6 +42,8 @@
 {% macro nav_icon(name) -%}
 {%- if name == 'home' -%}
 <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 10 8-6 8 6v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1Z"></path></svg>
+{%- elif name == 'groups' -%}
+<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0ZM4 20a6 6 0 0 1 16 0"></path></svg>
 {%- endif -%}
 {%- endmacro %}
 

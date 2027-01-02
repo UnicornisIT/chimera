@@ -14,6 +14,15 @@ class Role(StrEnum):
     VIEWER = "viewer"
 
 
+class WorkspaceMode(StrEnum):
+    """Режим рабочего пространства текущей учётной записи."""
+
+    STANDARD = "standard"
+    ADMIN = "admin"
+    OWN_CURATOR = "own_curator"
+    ACT_AS = "act_as"
+
+
 ROLE_LABELS = MappingProxyType(
     {
         Role.ADMIN: "Администратор",

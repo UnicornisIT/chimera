@@ -193,7 +193,7 @@ def test_first_launch_restart_and_full_restore(
                 base_url=ORIGIN,
                 data={"username": "admin", "password": password, "csrf_token": token[1]},
             )
-            assert response.status_code == 302 and response.location == "/"
+            assert response.status_code == 302 and response.location == "/admin/"
 
         log_in(PASSWORD)
         page = client.get("/password", base_url=ORIGIN).get_data(as_text=True)
