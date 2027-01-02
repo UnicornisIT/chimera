@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Управление программами{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Управление программами</h1>
+        <p class="muted">Раздел образовательных программ и специальностей текущей организации</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('main.dashboard') }}">На главную</a>
+    </div>
+</div>
+
+<section class="panel" aria-labelledby="programs-access-title">
+    <h2 id="programs-access-title">Справочник образовательных программ</h2>
+    <div class="empty-state">
+        <p><strong>Образовательные программы пока не добавлены.</strong></p>
+        <p class="muted small">Полномочия проверены на сервере. Управление программами и специальностями станет доступно в этом разделе после подключения учебных справочников.</p>
+    </div>
+</section>
+{% endblock %}

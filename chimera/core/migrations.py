@@ -22,6 +22,7 @@ _REQUIRED_RESOURCES = (
     "script.py.mako",
     "versions/20261025_0001_initial_schema.py",
     "versions/20270101_0002_oidc_identities.py",
+    "versions/20270102_0003_flexible_permissions.py",
 )
 
 

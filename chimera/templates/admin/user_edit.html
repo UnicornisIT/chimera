@@ -28,6 +28,26 @@
     </div>
     <div class="form-actions"><button type="submit" class="btn">Сохранить</button></div>
 </form>
+{% if member_permissions %}
+<section class="panel" aria-labelledby="member-perms-summary-title">
+    <h2 id="member-perms-summary-title">Управляемые разрешения</h2>
+    <p class="muted small">Индивидуальная настройка прав сотрудника на группы, назначения и программы в текущей организации.</p>
+    <ul class="permission-summary-list">
+        {% for spec in permission_specs %}
+        <li>
+            {% if spec.permission in member_permissions.effective_permissions %}
+            <span class="badge badge-success">{{ spec.title }}</span>
+            {% else %}
+            <span class="badge">{{ spec.title }}: нет</span>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    <div class="form-actions">
+        <a class="btn btn-secondary" href="{{ url_for('admin.permission_member', membership_id=membership.id) }}">Настроить разрешения</a>
+    </div>
+</section>
+{% endif %}
 {% if can_manage_account %}
 <section class="panel">
     <h2>Статус учётной записи</h2>

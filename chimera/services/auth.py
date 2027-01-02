@@ -314,6 +314,7 @@ class OrgAccess:
     organization: Organization
     role: Role
     division_id: int | None
+    membership_id: int | None = None
 
 
 def resolve_access(session: Session, user: User, organization_id: int | None) -> OrgAccess | None:
@@ -334,10 +335,11 @@ def resolve_access(session: Session, user: User, organization_id: int | None) ->
     )
     if user.is_superadmin:
         division_id = membership.division_id if membership else None
-        return OrgAccess(organization, Role.ADMIN, division_id)
+        membership_id = membership.id if membership else None
+        return OrgAccess(organization, Role.ADMIN, division_id, membership_id)
     if membership is None or not organization.is_active:
         return None
-    return OrgAccess(organization, membership.role, membership.division_id)
+    return OrgAccess(organization, membership.role, membership.division_id, membership.id)
 
 
 def has_users(session: Session) -> bool:

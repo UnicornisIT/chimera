@@ -2,6 +2,7 @@
 
 from chimera.core.audit import AuditLog
 from chimera.models.organization import Division, DivisionKind, Organization
+from chimera.models.permissions import MembershipPermission, OrgRolePermission
 from chimera.models.user import (
     AccessRequest,
     AccessRequestStatus,
@@ -20,6 +21,8 @@ __all__ = [
     "DivisionKind",
     "LoginAttempt",
     "Membership",
+    "MembershipPermission",
+    "OrgRolePermission",
     "Organization",
     "User",
     "UserIdentity",

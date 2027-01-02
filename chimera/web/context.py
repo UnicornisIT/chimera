@@ -8,15 +8,23 @@ from functools import wraps
 from typing import Any, TypeVar, cast
 
 from flask import abort, current_app, g, redirect, request, session, url_for
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from chimera.core.context import ServiceContext
 from chimera.core.db import Database
-from chimera.core.permissions import Permission, Role, SystemPermission, WorkspaceMode
-from chimera.core.tenancy import bind_organization
+from chimera.core.permissions import (
+    Permission,
+    Role,
+    SystemPermission,
+    WorkspaceMode,
+    permissions_for,
+)
+from chimera.core.tenancy import bind_organization, unscoped
 from chimera.core.terms import Terms, terms_for
-from chimera.models import Organization, User
+from chimera.models import Membership, Organization, User
 from chimera.services import auth as auth_service
+from chimera.services import permissions as permissions_service
 from chimera.services import workspace as workspace_service
 from chimera.services.impersonation import ActAs
 
@@ -139,11 +147,18 @@ def load_request_context() -> None:
         session.pop(SESSION_ACT_AS, None)
         session.pop(SESSION_WORKSPACE_MODE, None)
         st.acting = None
+        effective_perms = permissions_service.resolve_effective_permissions(
+            session_db,
+            organization_id=access.organization.id,
+            role=access.role,
+            membership_id=access.membership_id,
+        )
         g.ctx = ServiceContext.build(
             session_db,
             role=access.role,
             real_role=access.role,
             workspace_mode=WorkspaceMode.STANDARD,
+            permissions=effective_perms,
             user_id=user.id,
             username=user.username,
             organization_id=access.organization.id,
@@ -156,11 +171,29 @@ def load_request_context() -> None:
     if acting is not None:
         session.pop(SESSION_WORKSPACE_MODE, None)
         st.acting = acting
+        subject_membership_id: int | None = None
+        if acting.subject_user_id is not None:
+            subject_membership_id = session_db.scalar(
+                unscoped(
+                    select(Membership.id).where(
+                        Membership.user_id == acting.subject_user_id,
+                        Membership.organization_id == access.organization.id,
+                        Membership.is_active.is_(True),
+                    )
+                )
+            )
+        acting_perms = permissions_service.resolve_effective_permissions(
+            session_db,
+            organization_id=access.organization.id,
+            role=acting.role,
+            membership_id=subject_membership_id,
+        )
         g.ctx = ServiceContext.build(
             session_db,
             role=acting.role,
             real_role=Role.ADMIN,
             workspace_mode=WorkspaceMode.ACT_AS,
+            permissions=acting_perms,
             user_id=user.id,
             username=user.username,
             organization_id=access.organization.id,
@@ -178,6 +211,7 @@ def load_request_context() -> None:
         role=Role.ADMIN,
         real_role=Role.ADMIN,
         workspace_mode=WorkspaceMode.ADMIN,
+        permissions=permissions_for(Role.ADMIN),
         user_id=user.id,
         username=user.username,
         organization_id=access.organization.id,
@@ -190,11 +224,18 @@ def load_request_context() -> None:
         raw_mode == WorkspaceMode.OWN_CURATOR.value
         and workspace_service.can_enter_own_curator_workspace(admin_probe)
     ):
+        curator_perms = permissions_service.resolve_effective_permissions(
+            session_db,
+            organization_id=access.organization.id,
+            role=Role.CURATOR,
+            membership_id=None,
+        )
         g.ctx = ServiceContext.build(
             session_db,
             role=Role.CURATOR,
             real_role=Role.ADMIN,
             workspace_mode=WorkspaceMode.OWN_CURATOR,
+            permissions=curator_perms,
             user_id=user.id,
             username=user.username,
             organization_id=access.organization.id,
@@ -271,6 +312,20 @@ def permission_required(permission: Permission) -> Callable[[F], F]:
         @wraps(view)
         def wrapped(*args: Any, **kwargs: Any) -> Any:
             if not ctx().can(permission):
+                abort(403)
+            return view(*args, **kwargs)
+
+        return cast(F, wrapped)
+
+    return decorator
+
+
+def any_permission_required(*permissions: Permission) -> Callable[[F], F]:
+    def decorator(view: F) -> F:
+        @login_required
+        @wraps(view)
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            if not ctx().can_any(*permissions):
                 abort(403)
             return view(*args, **kwargs)
 

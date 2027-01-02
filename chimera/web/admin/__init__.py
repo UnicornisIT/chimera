@@ -27,4 +27,4 @@ def index() -> Any:
     )
 
 
-from chimera.web.admin import organizations, system, users  # noqa: E402, F401
+from chimera.web.admin import organizations, permissions, system, users  # noqa: E402, F401

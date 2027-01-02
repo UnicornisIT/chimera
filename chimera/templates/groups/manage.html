@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Управление группами{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Управление группами</h1>
+        <p class="muted">Раздел управления учебными группами и назначениями кураторов в рамках ваших полномочий</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('main.dashboard') }}">На главную</a>
+    </div>
+</div>
+
+<section class="panel" aria-labelledby="group-access-title">
+    <h2 id="group-access-title">Доступные действия</h2>
+    <ul class="permission-summary-list">
+        <li>
+            {% if access.can_create %}
+            <span class="badge badge-success">Создание групп</span>
+            {% else %}
+            <span class="badge">Создание групп недоступно</span>
+            {% endif %}
+        </li>
+        <li>
+            {% if access.can_edit %}
+            <span class="badge badge-success">Редактирование групп</span>
+            {% else %}
+            <span class="badge">Редактирование групп недоступно</span>
+            {% endif %}
+        </li>
+        <li>
+            {% if access.can_assign_curator %}
+            <span class="badge badge-success">Назначение кураторов</span>
+            {% else %}
+            <span class="badge">Назначение кураторов недоступно</span>
+            {% endif %}
+        </li>
+    </ul>
+    <div class="empty-state">
+        <p><strong>Список учебных групп пока не сформирован.</strong></p>
+        <p class="muted small">Полномочия проверены на сервере. После запуска модуля учебных групп здесь отобразятся операции в пределах вашей организации и доступного подразделения.</p>
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, table_hint with context %}
+{% block title %}Права и разрешения{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Права и разрешения</h1>
+        <p class="muted">Гибкая настройка делегируемых полномочий для ролей и сотрудников текущей организации</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('admin.users') }}">Пользователи</a>
+        <a class="btn btn-secondary" href="{{ url_for('admin.index') }}">Панель управления</a>
+    </div>
+</div>
+
+<section class="panel" aria-labelledby="role-matrix-title">
+    <h2 id="role-matrix-title">Политика по ролям</h2>
+    <p class="muted small">Управляемые разрешения можно включать или отключать для руководителей подразделений и кураторов. Настройки действуют только в текущей организации. Доступ наблюдателя и старосты к чувствительным данным запрещён постоянно.</p>
+    <form method="post" action="{{ url_for('admin.permissions_roles_update') }}">
+        {{ csrf_field() }}
+        {{ table_hint() }}
+        <div class="table-wrap" role="region" aria-label="Матрица разрешений ролей" tabindex="0">
+            <table class="data-table permission-matrix">
+                <thead>
+                    <tr>
+                        <th scope="col">Разрешение</th>
+                        {% for role in roles %}
+                        <th scope="col">{{ role_labels[role] }}</th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for spec in specs %}
+                    <tr>
+                        <td>
+                            <div class="permission-name">{{ spec.title }}</div>
+                            <div class="permission-desc">{{ spec.description }}</div>
+                        </td>
+                        {% for role in roles %}
+                        {% set field_name = 'perm:' ~ role.value ~ ':' ~ spec.permission.value %}
+                        <td>
+                            <label class="permission-check" for="{{ field_name }}">
+                                <input id="{{ field_name }}"
+                                       type="checkbox"
+                                       name="{{ field_name }}"
+                                       value="1"
+                                       aria-label="{{ spec.title }} — {{ role_labels[role] }}"
+                                       {% if matrix.grants[role][spec.permission] %} checked{% endif %}>
+                            </label>
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="form-actions">
+            <button type="submit" class="btn">Сохранить политику ролей</button>
+        </div>
+    </form>
+</section>
+
+<section class="panel" aria-labelledby="member-permissions-title">
+    <h2 id="member-permissions-title">Индивидуальные разрешения сотрудников</h2>
+    <p class="muted small">Позволяют выдать или отозвать отдельное право конкретному руководителю подразделения или куратору поверх политики его роли. Изменять собственные права нельзя.</p>
+    {% if members %}
+    {{ table_hint() }}
+    <div class="table-wrap" role="region" aria-label="Сотрудники с настраиваемыми разрешениями" tabindex="0">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Сотрудник</th>
+                    <th scope="col">Роль</th>
+                    <th scope="col">Подразделение</th>
+                    <th scope="col">Индивидуальные настройки</th>
+                    <th scope="col">Действующие права</th>
+                    <th scope="col">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in members %}
+                {% set m = item.membership %}
+                <tr>
+                    <td>
+                        <strong>{{ m.user.full_name }}</strong>
+                        <div class="muted small">{{ m.user.username }}</div>
+                    </td>
+                    <td>{{ role_labels[m.role] }}</td>
+                    <td>{{ m.division.name if m.division else '—' }}</td>
+                    <td>
+                        {% if item.overrides_count %}
+                        <span class="badge badge-info">Переопределено: {{ item.overrides_count }}</span>
+                        {% else %}
+                        <span class="badge">По роли</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% set active_count = specs|selectattr('permission', 'in', item.effective_permissions)|list|length %}
+                        {% if active_count %}
+                        <span class="badge badge-success">{{ active_count }} из {{ specs|length }}</span>
+                        {% else %}
+                        <span class="badge">Нет</span>
+                        {% endif %}
+                    </td>
+                    <td class="nowrap">
+                        {% if item.is_self %}
+                        <span class="muted small">Ваша учётная запись</span>
+                        {% else %}
+                        <a class="btn btn-secondary" href="{{ url_for('admin.permission_member', membership_id=m.id) }}">Настроить</a>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p><strong>В текущей организации пока нет активных руководителей подразделений или кураторов.</strong></p>
+        <p class="muted small">Добавьте сотрудника с соответствующей ролью в разделе «Пользователи», чтобы настроить индивидуальные разрешения.</p>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

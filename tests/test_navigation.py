@@ -14,6 +14,7 @@ MANAGEMENT = (
     "/admin/organizations",
     "/admin/divisions",
     "/admin/users",
+    "/admin/permissions",
     "/admin/requests",
     "/admin/audit",
     "/admin/act-as",
