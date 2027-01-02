@@ -437,26 +437,40 @@ def _run_webview(
     nav_guard_script_path = static_js_dir / "desktop-nav-guard.js"
     updater_script_path = static_js_dir / "desktop-updater.js"
 
+    def _enforce_navigation_policy(*args: Any) -> str | None:
+        raw_arg = args[0] if args and isinstance(args[0], str) else ""
+        current_url = raw_arg or str(window.get_current_url() or "")
+        if not current_url:
+            return None
+        decision = nav_policy.evaluate(current_url)
+        fallback_url = target_holder[0] if target_holder else chooser_url
+        if decision.action is NavigationAction.BLOCK:
+            log.warning("Blocked disallowed WebView navigation")
+            if current_url != fallback_url:
+                window.load_url(fallback_url)
+            return None
+        if decision.action is NavigationAction.OPEN_EXTERNAL:
+            try:
+                open_external_url(decision.url)
+            except ClientConfigError:
+                log.warning("Failed to open trusted external URL from WebView navigation")
+            if current_url != fallback_url:
+                window.load_url(fallback_url)
+            return None
+        return current_url
+
+    def on_before_load(*args: Any) -> None:
+        # before_load выполняется синхронно на UI-потоке WinForms (EdgeChrome):
+        # evaluate_js() здесь вызовет взаимную блокировку окна WebView2.
+        try:
+            _enforce_navigation_policy(*args)
+        except Exception:
+            log.warning("Could not enforce desktop WebView navigation policy")
+
     def on_page_loaded(*args: Any) -> None:
         try:
-            raw_arg = args[0] if args and isinstance(args[0], str) else ""
-            current_url = raw_arg or str(window.get_current_url() or "")
-            if not current_url:
-                return
-            decision = nav_policy.evaluate(current_url)
-            fallback_url = target_holder[0] if target_holder else chooser_url
-            if decision.action is NavigationAction.BLOCK:
-                log.warning("Blocked disallowed WebView navigation")
-                if current_url != fallback_url:
-                    window.load_url(fallback_url)
-                return
-            if decision.action is NavigationAction.OPEN_EXTERNAL:
-                try:
-                    open_external_url(decision.url)
-                except ClientConfigError:
-                    log.warning("Failed to open trusted external URL from WebView navigation")
-                if current_url != fallback_url:
-                    window.load_url(fallback_url)
+            current_url = _enforce_navigation_policy(*args)
+            if current_url is None:
                 return
             if nav_guard_script_path.is_file():
                 window.evaluate_js(nav_guard_script_path.read_text(encoding="utf-8"))
@@ -479,7 +493,7 @@ def _run_webview(
     before_load = getattr(events, "before_load", None)
     if before_load is not None:
         with suppress(Exception):
-            before_load += on_page_loaded
+            before_load += on_before_load
 
     def schedule_startup_update_check() -> None:
         if skip_update or cleanup_done.is_set():

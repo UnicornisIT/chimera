@@ -9,7 +9,7 @@ Manticore SQLite `v7`). Push, создание PR и merge в `main` не вып
 
 ## Что сделано
 
-1. **Автотесты сквозного контракта ([tests/test_sso_end_to_end.py](../../../tests/test_sso_end_to_end.py))** — 3 теста:
+1. **Автотесты сквозного контракта ([tests/test_sso_end_to_end.py](../../../tests/test_sso_end_to_end.py))** — 4 теста:
    - `test_multiorg_switch_role_revocation_and_cookie_isolation` (`REQ-23-02`):
      отклонение чужой cookie `manticore_session`, переключение организаций через
      `POST /organization/switch` с CSRF, проверка флагов изоляции
@@ -27,6 +27,10 @@ Manticore SQLite `v7`). Push, создание PR и merge в `main` не вып
      запуск автономного `CHIMERA_MODE=desktop-local` с недоступным портом IdP,
      полный запрет сетевых вызовов `requests.Session.get/post`, успешный вход по
      локальному паролю в SQLite.
+   - `test_webview_before_load_enforces_policy_without_evaluate_js`:
+     регрессионный тест разделения обработчиков `before_load` (без вызова
+     `evaluate_js` на UI-потоке WinForms) и `loaded` (внедрение
+     `desktop-nav-guard.js` и `desktop-updater.js` только на `app_origin`).
 2. **Воспроизводимый CLI-инструмент живого E2E ([scripts/verify_sso_e2e.py](../../../scripts/verify_sso_e2e.py))**:
    - Строго HTTPS с явным `--ca-bundle` (отключение TLS запрещено), без вывода
      секретов, паролей и токенов.
@@ -35,54 +39,67 @@ Manticore SQLite `v7`). Push, создание PR и merge в `main` не вып
      формы подтверждения выхода Keycloak 26.2 при отсутствии `id_token_hint`) и
      `S5_IDP_DISABLE_AND_BACKCHANNEL_LOGOUT`.
    - Поддерживает `--resolve-loopback` и `--json-out`.
-3. **Документация**:
-   - Создан [docs/sso-end-to-end.md](../../sso-end-to-end.md) с описанием границ,
-     инструкцией запуска, таблицей `S1`–`S8`, ограничениями, чеклистом ручной
-     приёмки и планом отката.
+3. **Исправленный реальный дефект WebView2 в [chimera/desktop/window.py](../../../chimera/desktop/window.py)**:
+   - В ходе самостоятельной живой приёмки `dist\Chimera.exe` + Microsoft Edge
+     WebView2 выявлена взаимная блокировка UI-потока: `on_page_loaded` (содержащий
+     `window.evaluate_js(...)`) был подписан на синхронное событие `before_load`
+     (`Event(self, True)` в `pywebview`), из-за чего `EdgeChrome.evaluate_js()`
+     блокировал UI-поток WinForms и не давал нажать кнопку SSO на странице
+     `/login`.
+   - Выполнено точечное исправление: выделены `_enforce_navigation_policy()` и
+     `on_before_load()` (без `evaluate_js`, безопасно для UI-потока WinForms),
+     а внедрение `desktop-nav-guard.js` и `desktop-updater.js` оставлено только
+     в фоновом `on_page_loaded()` (`events.loaded`).
+   - Пересобран `dist\Chimera.exe` и установщик `Chimera-Setup-0.1.0.exe`;
+     после исправления живой OIDC-вход в `Chimera.exe` + Edge WebView2 прошёл
+     успешно.
+4. **Документация**:
+   - Обновлён [docs/sso-end-to-end.md](../../sso-end-to-end.md) с описанием
+     границ, инструкцией запуска, таблицей `S1`–`S8`, исправленного дефекта
+     WebView2, ограничений, чеклиста приёмки и плана отката.
    - Обновлены перекрёстные ссылки в
      [docs/project-structure.md](../../project-structure.md) и
      [docs/deployment.md](../../deployment.md).
-
-## Дефекты в коде приложений
-
-Продуктовых дефектов в коде **Chimera** и **Manticore** при сквозном прогоне не
-обнаружено; правки в `manticore` не потребовались.
 
 ## Выполненные проверки (PASS / FAIL)
 
 | Проверка | Команда / среда | Статус | Фактический результат |
 |---|---|---|---|
-| Автотесты Stage 23 | `.\.venv\Scripts\pytest.exe -q tests/test_sso_end_to_end.py` | **PASS** | `3 passed` (11.60s) |
-| Полный регрессионный прогон с PostgreSQL 16 | `.\.venv\Scripts\pytest.exe --chimera-postgres -q` | **PASS** | `566 passed, 1 skipped, 1 warning in 577.98s (0:09:37)` (пропущен `test_dev_test_env.py:35`, требующий `CHIMERA_STAGE02_TEST_POSTGRES=1`) |
-| Живой сквозной HTTPS-стенд SSO (WSL 2 Docker Compose: Keycloak 26.2.5 + 2× PostgreSQL 16 + 3× Nginx + Chimera Gunicorn + Manticore Gunicorn `85c3b2d`) | `run_stage23_live_sso_e2e.sh` (exit code `0`) | **PASS** | `STAGE23_FULL_LIVE_SSO_E2E_OK=1`, чистый `=== TEARDOWN (0) ===` |
-| — `S4` независимый отзыв в Manticore | Внутри живого HTTPS-стенда | **PASS** | `S4_INDEPENDENT_REVOCATION_PASS=1` (Manticore `302`, Chimera остаётся `200`) |
-| — Реальный браузер (Windows Chrome CDP, `--no-proxy-server`, SPKI leaf pins) | `verify_browser_sso_cdp.py` против живых HTTPS-серверов | **PASS** | `CHROME_REAL_BROWSER_SSO_PASS=1` (вход в Manticore → вход в Chimera без второго пароля; раздельные `manticore_session` и `chimera_session`, `HttpOnly`, `Secure`, без ведущей точки в `Domain`) |
-| — `S7` Windows Remote строгий TLS 1.2+ | Windows Python против живой `https://chimera.sso.test:18445` с `NO_PROXY` | **PASS** | `S7_WINDOWS_REMOTE_LIVE_TLS_PASS=1` (`probe_https_server`, `fetch_server_oidc_origin`, отказ на недоверенный CA, `NavigationPolicy`) |
-| — `S1`, `S2`, `S3`, `S6`, `S5+BCL` | `python -m scripts.verify_sso_e2e ...` против живого стека | **PASS** | `STAGE23_VERIFY_SSO_E2E_OK=1` (все 5 сценариев `PASS`) |
-| — Аудит Back-Channel Logout в обеих БД | Проверка таблиц `audit_logs` (Manticore) и `audit_log` (Chimera) | **PASS** | `MANTICORE_BCL_AUDIT_COUNT=3`, `CHIMERA_BCL_AUDIT_COUNT=3` |
-| — `S8` остановка IdP для серверной Chimera | `docker stop` Keycloak + `idp_nginx` | **PASS** | `S8_SERVER_HEALTHZ_AND_FAILCLOSED_PASS=1` (`/healthz` → `200`, `/auth/oidc/login` → `302`) |
-| Форматирование кода | `.\.venv\Scripts\ruff.exe format --check .` | **PASS** | `156 files already formatted` |
+| Целевые автотесты (SSO, OIDC, Desktop Remote) | `.\.venv\Scripts\pytest.exe -q tests/test_sso_end_to_end.py tests/test_oidc.py tests/test_desktop_remote_client.py` | **PASS** | `24 passed, 1 warning in 44.47s` |
+| Проверка DEV-стендов PostgreSQL 16 | `$env:CHIMERA_STAGE02_TEST_POSTGRES='1'; .\.venv\Scripts\pytest.exe -q tests/test_dev_test_env.py` | **PASS** | `11 passed, 1 warning in 52.45s` (`0 skipped`) |
+| Полный регрессионный прогон с PostgreSQL 16 (после исправления `window.py`) | `$env:CHIMERA_STAGE02_TEST_POSTGRES='1'; .\.venv\Scripts\pytest.exe --chimera-postgres -q` | **PASS** | **`568 passed, 1 warning in 1243.17s (0:20:43)`** (`0 skipped`, `0 failed`) |
+| Пересборка Windows EXE и установщика | `.\build_windows_desktop.ps1 -SkipDependencies` | **PASS** | `PACKAGED BUILD INFO: PASS` (`version=0.1.0, head=0002, commit=07a22ea381fe4878b764ed624ca141fd6f77f5d5`), `PACKAGED SMOKE TEST: PASS`, `INSTALLER PE & CHECKSUM: PASS` (`Chimera-Setup-0.1.0.exe`, `37801176` байт, `sha256=5c16f8665a534597277ca7270e4a6bb86bb799c58b5f1c003ef1144a41f6ee5c`) |
+| Offline smoke-тест пересобранного `dist\Chimera.exe` с недоступным IdP | `Start-Process dist\Chimera.exe -ArgumentList @('--smoke-test-dir', ..., '--smoke-result-file', ...)` с `OIDC_ISSUER=https://127.0.0.1:18443/realms/offline` | **PASS** | `EXE_EXIT=0`, `ok: true`, `first_run_http_status: 200`, `reopen_http_status: 200`, `backend_stopped_port_closed: true`, `future_revision_rejected: true`, `future_db_unchanged: true`, `diagnostics_redacted: true` |
+| Живой `dist\Chimera.exe` + **Edge WebView2** (негативный TLS) | Проверка против самоподписанного сертификата без `SSL_CERT_FILE` | **PASS** | `WEBVIEW2_UNTRUSTED_CA_BLOCKED_PASS=1` (`url=http://127.0.0.1:59595/connection_error.html`) |
+| Живой `dist\Chimera.exe` + **Edge WebView2** (позитивный OIDC SSO) | `run_stage23_acceptance.sh` против Keycloak 26.2.5 + Chimera PostgreSQL 16 (`https://localhost:18446`) | **PASS** | `WEBVIEW2_CHIMERA_EXE_SSO_PASS=1` (`home_url=https://localhost:18446/`, клик по кнопке SSO → Keycloak → возврат на `/`, `ТК-23`, `chimera_session` `HttpOnly`/`Secure`, ноль локальных `chimera.db`) |
+| Полная 4-пунктовая приёмка в одном профиле **Windows Chrome** | `verify_stage23_acceptance.py browser-full` против живых Manticore + Chimera + Keycloak 26.2.5 | **PASS** | `BROWSER_FULL_SSO_AND_DISTINCT_ROLES_PASS=1` (`operator` без `/audit_logs`, `curator` без `/admin/`, раздельные cookie), `BROWSER_FULL_4ITEM_INDEPENDENT_REVOKE_PASS=1`, `BROWSER_FULL_4ITEM_BLOCKED_USER_PASS=1` (`LOGIN_ERROR error="user_disabled"`) |
+| Аудит Back-Channel Logout в обеих БД | Проверка `audit_logs` (Manticore) и `audit_log` (Chimera) | **PASS** | `ACC_MANTICORE_BCL_AUDIT_COUNT=1`, `ACC_CHIMERA_BCL_AUDIT_COUNT=1` (и `3`/`3` в предыдущем прогоне `verify_sso_e2e.py`) |
+| Живой сквозной CLI-стенд (`S1`–`S8`) | `run_stage23_live_sso_e2e.sh` (`scripts/verify_sso_e2e.py`, exit code `0`) | **PASS** | `STAGE23_VERIFY_SSO_E2E_OK=1`, `S4_INDEPENDENT_REVOCATION_PASS=1`, `CHROME_REAL_BROWSER_SSO_PASS=1`, `S7_WINDOWS_REMOTE_LIVE_TLS_PASS=1`, `S8_SERVER_HEALTHZ_AND_FAILCLOSED_PASS=1`, `STAGE23_FULL_LIVE_SSO_E2E_OK=1` |
+| Форматирование кода | `.\.venv\Scripts\ruff.exe format --check .` | **PASS** | `157 files already formatted` |
 | Линтер | `.\.venv\Scripts\ruff.exe check .` | **PASS** | `All checks passed!` |
 | Типизация (Windows) | `.\.venv\Scripts\mypy.exe` | **PASS** | `Success: no issues found in 76 source files` |
 | Типизация (Linux) | `.\.venv\Scripts\mypy.exe --platform linux --no-incremental` | **PASS** | `Success: no issues found in 76 source files` |
-| Метаданные, запрещённые файлы и пробелы | `sync_app_metadata.py --check`, `scripts/check_forbidden_files.py`, `git diff --check` | **PASS** | exit code `0` (повторно проверяется с учётом `REPORT.md` перед коммитом) |
 | Неизменность `manticore` | `git -C ..\manticore status --short --branch` | **PASS** | чисто (`## main...origin/main`, коммит `85c3b2d`) |
 
 > Примечание: в `pytest` присутствует прежнее предупреждение
 > `AuthlibDeprecationWarning: authlib.jose module is deprecated, please use joserfc instead`
 > (остаётся совместимым до `Authlib 2.0.0`, ограничено `Authlib>=1.6,<2.0`).
 
+> Примечание о запуске `run_stage23_acceptance.sh`: в одном прогоне после
+> пересборки `Check A1` не успел дождаться первого холодного старта PyInstaller
+> (`40` с на CDP-порт), поэтому `A1` был сразу же перепроверен отдельно на
+> пересобранном `dist\Chimera.exe` с чистым результатом
+> `WEBVIEW2_UNTRUSTED_CA_BLOCKED_PASS=1` (`1m24s`).
+
 ## Невыполненные проверки (NOT TESTED)
 
-- **NOT TESTED:** Интерактивный пользовательский вход внутри графического окна
-  **WebView2** упакованного `Chimera.exe` на отдельном Windows-клиенте в
-  корпоративной LAN с корневым сертификатом внутреннего CA, развёрнутым через
-  GPO/`certlm.msc` (автоматизированно проверены: реальный Chrome CDP,
-  Python-слой Windows Remote `probe_https_server` + `fetch_server_oidc_origin` +
-  `NavigationPolicy` + `DesktopController` против живой HTTPS Chimera, а также
-  отсутствие создания локальной SQLite).
-- **NOT TESTED:** Проверка `test_dev_test_env.py:35` (пропущен без
-  `CHIMERA_STAGE02_TEST_POSTGRES=1`; к Этапу 23 не относится).
+- **NOT TESTED:** Развёртывание корневого сертификата внутреннего CA через
+  доменный GPO/`certlm.msc` и корпоративный DNS на отдельной физической
+  Windows-машине в LAN (локально полностью проверены: пересобранный
+  `dist\Chimera.exe` + Microsoft Edge WebView2 для обоих сценариев — отказ на
+  недоверенный CA и живой OIDC-вход через Keycloak 26.2 без локальной SQLite,
+  полный 4-пунктовый прогон в Chrome CDP, CLI `verify_sso_e2e.py` и offline
+  smoke-тест).
 
 ## Обнаруженные ограничения и нюансы
 
@@ -102,49 +119,17 @@ Manticore SQLite `v7`). Push, создание PR и merge в `main` не вып
 5. **Устаревающее предупреждение `authlib.jose`:** плановый переход на `joserfc`
    вынесен за рамки Этапа 23.
 
-## Инструкция ручной проверки
+## Чеклист приёмки
 
-### Server (Keycloak 26.2 + Chimera + Manticore)
+- [x] В одном браузере (Chrome CDP) сотрудник проходит общий вход в обе системы без второго ввода пароля при действующей сессии IdP.
+- [x] Права в Chimera (`curator`, запрет `/admin/`) и Manticore (`operator`, запрет `/audit_logs`) различаются корректно.
+- [x] Заблокированный тестовый пользователь теряет активные сессии (BCL) и не может получить новую сессию.
+- [x] Отзыв локальной роли ограничивает доступ только в соответствующем приложении.
+- [x] Windows Remote (`dist\Chimera.exe`, Edge WebView2) отклоняет недоверенный CA, проходит живой OIDC-вход по HTTPS без обхода TLS и не создаёт локальную `chimera.db`.
+- [x] Windows Local (`desktop-local` и offline `dist\Chimera.exe --smoke-test-dir`) запускается и работает при отключённом IdP.
+- [ ] Проверка в корпоративной LAN с GPO/`certlm.msc` CA и доменным DNS на отдельной физической рабочей станции.
 
-1. Разверните тестовый IdP и оба серверных приложения по HTTPS с общим
-   внутренним CA (см. [docs/sso-end-to-end.md](../../sso-end-to-end.md)).
-2. Выполните `python -m scripts.verify_sso_e2e ...` со свежим
-   `SSO_E2E_KC_ADMIN_TOKEN`.
-3. В одном браузере откройте Manticore `/auth/oidc/login`, введите учётные
-   данные тестового сотрудника, затем откройте Chimera `/auth/oidc/login` —
-   пароль повторно не запрашивается; проверьте раздельные `manticore_session` и
-   `chimera_session`.
-
-### Windows Remote (`Chimera.exe` + WebView2)
-
-1. Установите корневой CA стенда в хранилище Windows и добавьте домен сервера в
-   исключения системного прокси (если он включён).
-2. Выберите режим подключения к серверу и укажите HTTPS-адрес Chimera.
-3. Убедитесь, что вход через IdP проходит без ошибок TLS, видны только
-   разрешённые организации и локальная SQLite-база в профиле клиента не
-   создаётся.
-
-### Windows Local (`desktop-local`, SQLite)
-
-1. Остановите тестовый IdP.
-2. Запустите Chimera в локальном автономном режиме (`desktop-local`).
-3. Убедитесь, что отображается форма локального пароля, вход выполняется
-   успешно и сетевые запросы к IdP отсутствуют.
-
-## Чеклист ручной приёмки
-
-- [ ] В одном браузере сотрудник проходит общий вход в обе системы без второго
-  ввода пароля при действующей сессии IdP.
-- [ ] Права в Chimera и Manticore различаются корректно.
-- [ ] Заблокированный тестовый пользователь не может получить новую сессию.
-- [ ] Отзыв локальной роли ограничивает доступ только в соответствующем
-  приложении.
-- [ ] Windows Remote (`Chimera.exe`, WebView2) проходит вход по HTTPS в
-  корпоративной сети без обхода TLS и без локальной SQLite.
-- [ ] Windows Local (`desktop-local`) запускается и работает при отключённом
-  IdP.
-
-## Изменённые и добавленные файлы
+## Изменённые и добавленные файлы (включая исправление WebView2)
 
 - Добавлены:
   - `tests/test_sso_end_to_end.py`
@@ -152,6 +137,7 @@ Manticore SQLite `v7`). Push, создание PR и merge в `main` не вып
   - `docs/sso-end-to-end.md`
   - `docs/planning/stage-23/REPORT.md`
 - Изменены:
+  - `chimera/desktop/window.py` (устранение deadlock `before_load` на UI-потоке WebView2)
   - `docs/project-structure.md`
   - `docs/deployment.md`
 
@@ -162,11 +148,11 @@ Manticore SQLite `v7`). Push, создание PR и merge в `main` не вып
     приведёт к отложенному завершению сессий при блокировке в IdP.
   - Активный системный прокси на Windows без исключений для LAN-доменов блокирует
     строгое HTTPS-подключение клиента.
-  - Интерактивный сценарий WebView2 в упакованном `Chimera.exe` требует ручного
-    подтверждения на целевой рабочей станции.
+  - При переходе на пилотную сеть потребуется однократно проверить доверие CA,
+    развёрнутого через GPO/`certlm.msc`, и корпоративный DNS на целевой машине.
 - **План отката:**
-  - Откатить коммит Этапа 23 (`git revert <commit>`) — схемы БД и код обоих
-    приложений не затронуты.
+  - Откатить коммиты Этапа 23 (`git revert <commits>`) — схемы БД и репозиторий
+    Manticore не затронуты.
   - Для оперативного возврата на локальный вход без потери данных:
     `OIDC_AUTH_MODE=local` в Chimera и `MANTICORE_AUTH_MODE=local` в Manticore,
     `BREAK_GLASS_ENABLED=false`, перезапуск сервисов.

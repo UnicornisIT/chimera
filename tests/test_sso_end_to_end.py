@@ -469,3 +469,106 @@ def test_desktop_local_starts_and_authenticates_with_idp_down(
     dashboard = client.get("/")
     assert dashboard.status_code == 200
     assert "АК" in dashboard.get_data(as_text=True)
+
+
+def test_webview_before_load_enforces_policy_without_evaluate_js(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """before_load работает на UI-потоке WebView2 и не вызывает evaluate_js."""
+    import types
+
+    from chimera.desktop import launcher as launcher_mod
+    from chimera.desktop import window as window_mod
+
+    cfg_dir = tmp_path / "wv-cfg"
+    server_url = "https://chimera.sso.test"
+    save_client_config(
+        cfg_dir,
+        ClientConfig(mode=ClientMode.SERVER, server_url=server_url, remember=True),
+    )
+    before_handlers: list[Any] = []
+    loaded_handlers: list[Any] = []
+    evaluated_scripts: list[str] = []
+    loaded_urls: list[str] = []
+    current_url = ""
+
+    class _Hook:
+        def __init__(self, target: list[Any]) -> None:
+            self._target = target
+
+        def __iadd__(self, fn: Any) -> _Hook:
+            self._target.append(fn)
+            return self
+
+    class _Win:
+        def __init__(self, url: str) -> None:
+            nonlocal current_url
+            current_url = url
+            self.events = types.SimpleNamespace(
+                before_load=_Hook(before_handlers),
+                loaded=_Hook(loaded_handlers),
+                closing=_Hook([]),
+            )
+
+        def load_url(self, url: str) -> None:
+            nonlocal current_url
+            loaded_urls.append(url)
+            current_url = url
+
+        def get_current_url(self) -> str:
+            return current_url
+
+        def evaluate_js(self, script: str) -> None:
+            evaluated_scripts.append(script)
+
+        def destroy(self) -> None:
+            return None
+
+    fake_webview = types.ModuleType("webview")
+    fake_webview.settings = {}  # type: ignore[attr-defined]
+    fake_webview.create_window = lambda _t, url, **_kw: _Win(url)  # type: ignore[attr-defined]
+    fake_webview.start = lambda bootstrap, **_kw: bootstrap()  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(window_mod.sys, "platform", "linux")
+    monkeypatch.setattr(window_mod.importlib, "import_module", lambda _name: fake_webview)
+    orig_init = launcher_mod.DesktopController.__init__
+
+    def _patched_init(self: Any, **kwargs: Any) -> None:
+        kwargs["server_verifier"] = lambda _url: None
+        orig_init(self, **kwargs)
+
+    monkeypatch.setattr(launcher_mod.DesktopController, "__init__", _patched_init)
+    monkeypatch.setattr(window_mod, "fetch_server_oidc_origin", lambda _url: "https://idp.sso.test")
+
+    assert (
+        window_mod._run_webview(cfg_dir, tmp_path / "data", force_chooser=False, skip_update=True)
+        == 0
+    )
+    assert before_handlers and loaded_handlers
+
+    # before_load никогда не вызывает evaluate_js на разрешённых origin.
+    for url in (
+        f"{server_url}/login",
+        "https://idp.sso.test/realms/chimera-test/protocol/openid-connect/auth",
+    ):
+        current_url = url
+        before_handlers[0]()
+        assert evaluated_scripts == []
+
+    # Недоверенный адрес блокируется и возвращается к приложению без evaluate_js.
+    current_url = "https://untrusted.example/phish"
+    before_handlers[0]()
+    assert loaded_urls[-1] == server_url
+    assert evaluated_scripts == []
+
+    # loaded (фоновый поток) внедряет nav-guard; updater.js — только на app_origin.
+    current_url = "https://idp.sso.test/realms/chimera-test/login"
+    loaded_handlers[0]()
+    assert any("__chimeraNavGuardInstalled" in s for s in evaluated_scripts)
+    assert not any("check_for_update" in s for s in evaluated_scripts)
+
+    evaluated_scripts.clear()
+    current_url = f"{server_url}/login"
+    loaded_handlers[0]()
+    assert any("__chimeraNavGuardInstalled" in s for s in evaluated_scripts)
+    assert any("check_for_update" in s for s in evaluated_scripts)
