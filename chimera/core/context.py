@@ -6,7 +6,13 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
-from chimera.core.permissions import Permission, Role, SystemPermission, permissions_for
+from chimera.core.permissions import (
+    Permission,
+    Role,
+    SystemPermission,
+    WorkspaceMode,
+    permissions_for,
+)
 
 
 class PermissionDenied(PermissionError):
@@ -42,6 +48,7 @@ class ServiceContext:
     is_superadmin: bool = False
     division_id: int | None = None
     acting_as_user_id: int | None = None
+    workspace_mode: WorkspaceMode = WorkspaceMode.STANDARD
     ip: str | None = None
     permissions: frozenset[Permission] = field(default=frozenset())
 
@@ -52,12 +59,24 @@ class ServiceContext:
         *,
         role: Role | None,
         real_role: Role | None = None,
+        workspace_mode: WorkspaceMode | None = None,
         **kwargs: object,
     ) -> ServiceContext:
+        effective_real_role = real_role if real_role is not None else role
+        if workspace_mode is None:
+            if role is not None and effective_real_role is not None and role != effective_real_role:
+                resolved_mode = WorkspaceMode.ACT_AS
+            elif role is Role.ADMIN:
+                resolved_mode = WorkspaceMode.ADMIN
+            else:
+                resolved_mode = WorkspaceMode.STANDARD
+        else:
+            resolved_mode = workspace_mode
         return cls(
             session=session,
             role=role,
-            real_role=real_role if real_role is not None else role,
+            real_role=effective_real_role,
+            workspace_mode=resolved_mode,
             permissions=permissions_for(role),
             **kwargs,  # type: ignore[arg-type]
         )
@@ -69,7 +88,15 @@ class ServiceContext:
 
     @property
     def is_acting(self) -> bool:
-        return self.role is not None and self.real_role is not None and self.role != self.real_role
+        return self.workspace_mode is WorkspaceMode.ACT_AS
+
+    @property
+    def is_own_curator_mode(self) -> bool:
+        return self.workspace_mode is WorkspaceMode.OWN_CURATOR
+
+    @property
+    def effective_subject_user_id(self) -> int | None:
+        return self.acting_as_user_id if self.is_acting else self.user_id
 
     def can(self, permission: Permission) -> bool:
         return permission in self.permissions
@@ -80,7 +107,7 @@ class ServiceContext:
 
     def can_system(self, permission: SystemPermission) -> bool:
         del permission  # все системные права пока принадлежат суперадмину
-        return self.is_superadmin and not self.is_acting
+        return self.is_superadmin and not self.is_acting and not self.is_own_curator_mode
 
     def require_system(self, permission: SystemPermission) -> None:
         if not self.can_system(permission):

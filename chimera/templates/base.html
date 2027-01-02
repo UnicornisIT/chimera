@@ -16,14 +16,24 @@
 </head>
 {% set endpoint = request.endpoint or '' %}
 {% set authenticated = current_user is not none and not current_user.must_change_password and ctx is not none and ctx.organization_id is not none %}
-<body class="{{ 'app-authenticated' if authenticated else 'auth-page' }}{% if authenticated and acting %} is-acting{% endif %}">
+<body class="{{ 'app-authenticated' if authenticated else 'auth-page' }}{% if authenticated and acting %} is-acting{% elif authenticated and ctx.is_own_curator_mode %} is-own-curator{% endif %}">
     <a class="skip-link btn" href="#main-content">К основному содержимому</a>
     {% if authenticated and acting %}
     <div class="role-banner" role="status">
+        <span class="badge badge-warning">Диагностика</span>
         <span>Вы работаете как: {{ acting.label }}</span>
         <form method="post" action="{{ url_for('main.stop_acting') }}">
             {{ csrf_field() }}
             <button type="submit" class="btn btn-secondary">Вернуться</button>
+        </form>
+    </div>
+    {% elif authenticated and ctx.is_own_curator_mode %}
+    <div class="workspace-banner" role="status">
+        <span class="badge badge-info">Собственное место</span>
+        <span>Собственное рабочее место куратора (администратор)</span>
+        <form method="post" action="{{ url_for('main.return_to_admin_workspace') }}">
+            {{ csrf_field() }}
+            <button type="submit" class="btn btn-secondary">Вернуться в панель администратора</button>
         </form>
     </div>
     {% endif %}

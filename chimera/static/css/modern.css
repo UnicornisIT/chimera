@@ -211,8 +211,10 @@ summary::-webkit-details-marker { display: none; }
 
 .sidebar-collapsed { --sidebar-width: 0px; }
 .sidebar-collapsed .main-nav { visibility: hidden; transform: translateX(-100%); }
-html:has(body.is-acting) { --role-banner-height: 52px; }
-.role-banner {
+html:has(body.is-acting),
+html:has(body.is-own-curator) { --role-banner-height: 52px; }
+.role-banner,
+.workspace-banner {
   position: fixed;
   inset: 0 0 auto;
   z-index: 60;
@@ -222,12 +224,21 @@ html:has(body.is-acting) { --role-banner-height: 52px; }
   justify-content: center;
   gap: var(--space-3);
   padding-inline: var(--space-4);
+}
+.role-banner {
   background: var(--warning-soft);
   color: var(--warning);
   border-bottom: 1px solid var(--warning-border);
 }
-.role-banner span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.role-banner form { flex: none; }
+.workspace-banner {
+  background: var(--info-soft);
+  color: var(--info);
+  border-bottom: 1px solid var(--info-border);
+}
+.role-banner span,
+.workspace-banner span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.role-banner form,
+.workspace-banner form { flex: none; }
 
 @media (max-width: 1024px) {
   .topbar-user > span:last-child { display: none; }

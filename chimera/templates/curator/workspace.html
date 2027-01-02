@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, feature_badge with context %}
+{% block title %}{{ 'Моё рабочее место куратора' if ctx.is_own_curator_mode else 'Рабочее место куратора' }}{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>{{ 'Моё рабочее место куратора' if ctx.is_own_curator_mode else 'Рабочее место куратора' }}</h1>
+        <p class="muted">
+            {% if ctx.is_own_curator_mode %}
+            Ваши собственные учебные группы без переключения на чужую учётную запись.
+            {% elif acting %}
+            Режим диагностики от имени выбранного куратора.
+            {% else %}
+            Работа только с вашими закреплёнными учебными группами.
+            {% endif %}
+        </p>
+    </div>
+    {% if ctx.is_own_curator_mode %}
+    <div class="page-actions">
+        <form method="post" action="{{ url_for('main.return_to_admin_workspace') }}">
+            {{ csrf_field() }}
+            <button type="submit" class="btn btn-secondary">Вернуться в панель администратора</button>
+        </form>
+    </div>
+    {% endif %}
+</div>
+
+<section class="panel" aria-labelledby="assigned-groups-title">
+    <h2 id="assigned-groups-title">Закреплённые учебные группы</h2>
+    {% if summary.assigned_count %}
+    <p>Назначено групп: <strong>{{ summary.assigned_count }}</strong>.</p>
+    {% else %}
+    <div class="empty-state">
+        <p><strong>За вами пока не закреплено ни одной учебной группы.</strong></p>
+        <p class="muted small">После появления раздела учебных групп здесь отобразятся только ваши группы. Доступ к чужим группам и карточкам студентов ограничен автоматически.</p>
+    </div>
+    {% endif %}
+</section>
+
+<div class="card-grid">
+    {% for card in cards %}
+    {% if card.endpoint and card.feature.available %}
+    <a class="module-card" href="{{ url_for(card.endpoint) }}">
+        <h2>{{ card.title }}</h2>
+        <p>{{ card.description }}</p>
+        {{ feature_badge(card.feature.key) }}
+    </a>
+    {% else %}
+    <div class="module-card is-planned" aria-disabled="true">
+        <h2>{{ card.title }}</h2>
+        <p>{{ card.description }}</p>
+        {{ feature_badge(card.feature.key) }}
+    </div>
+    {% endif %}
+    {% endfor %}
+</div>
+{% endblock %}

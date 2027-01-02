@@ -12,11 +12,12 @@ from sqlalchemy.orm import Session
 
 from chimera.core.context import ServiceContext
 from chimera.core.db import Database
-from chimera.core.permissions import Permission, Role, SystemPermission
+from chimera.core.permissions import Permission, Role, SystemPermission, WorkspaceMode
 from chimera.core.tenancy import bind_organization
 from chimera.core.terms import Terms, terms_for
 from chimera.models import Organization, User
 from chimera.services import auth as auth_service
+from chimera.services import workspace as workspace_service
 from chimera.services.impersonation import ActAs
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -24,6 +25,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 SESSION_USER = "user_id"
 SESSION_ORG = "organization_id"
 SESSION_ACT_AS = "act_as"
+SESSION_WORKSPACE_MODE = "workspace_mode"
 SESSION_AUTH_VERSION = "auth_version"
 SESSION_AUTH_METHOD = "auth_method"
 SESSION_OIDC_FLOW = "oidc_flow"
@@ -116,6 +118,8 @@ def load_request_context() -> None:
         session.pop(SESSION_ACT_AS, None)
     if access is None:
         session.pop(SESSION_ORG, None)
+        session.pop(SESSION_ACT_AS, None)
+        session.pop(SESSION_WORKSPACE_MODE, None)
         g.ctx = ServiceContext(
             session=session_db,
             user_id=user.id,
@@ -131,21 +135,106 @@ def load_request_context() -> None:
     st.terms = access.organization.terms
 
     acting = ActAs.from_session(session.get(SESSION_ACT_AS)) if access.role is Role.ADMIN else None
-    if acting is None:
+    if access.role is not Role.ADMIN:
         session.pop(SESSION_ACT_AS, None)
-    st.acting = acting
-    g.ctx = ServiceContext.build(
+        session.pop(SESSION_WORKSPACE_MODE, None)
+        st.acting = None
+        g.ctx = ServiceContext.build(
+            session_db,
+            role=access.role,
+            real_role=access.role,
+            workspace_mode=WorkspaceMode.STANDARD,
+            user_id=user.id,
+            username=user.username,
+            organization_id=access.organization.id,
+            is_superadmin=user.is_superadmin,
+            division_id=access.division_id,
+            ip=client_ip(),
+        )
+        return
+
+    if acting is not None:
+        session.pop(SESSION_WORKSPACE_MODE, None)
+        st.acting = acting
+        g.ctx = ServiceContext.build(
+            session_db,
+            role=acting.role,
+            real_role=Role.ADMIN,
+            workspace_mode=WorkspaceMode.ACT_AS,
+            user_id=user.id,
+            username=user.username,
+            organization_id=access.organization.id,
+            is_superadmin=user.is_superadmin,
+            division_id=acting.division_id,
+            acting_as_user_id=acting.subject_user_id,
+            ip=client_ip(),
+        )
+        return
+
+    session.pop(SESSION_ACT_AS, None)
+    st.acting = None
+    admin_probe = ServiceContext.build(
         session_db,
-        role=acting.role if acting else access.role,
-        real_role=access.role,
+        role=Role.ADMIN,
+        real_role=Role.ADMIN,
+        workspace_mode=WorkspaceMode.ADMIN,
         user_id=user.id,
         username=user.username,
         organization_id=access.organization.id,
         is_superadmin=user.is_superadmin,
-        division_id=acting.division_id if acting else access.division_id,
-        acting_as_user_id=acting.subject_user_id if acting else None,
+        division_id=access.division_id,
         ip=client_ip(),
     )
+    raw_mode = session.get(SESSION_WORKSPACE_MODE)
+    if (
+        raw_mode == WorkspaceMode.OWN_CURATOR.value
+        and workspace_service.can_enter_own_curator_workspace(admin_probe)
+    ):
+        g.ctx = ServiceContext.build(
+            session_db,
+            role=Role.CURATOR,
+            real_role=Role.ADMIN,
+            workspace_mode=WorkspaceMode.OWN_CURATOR,
+            user_id=user.id,
+            username=user.username,
+            organization_id=access.organization.id,
+            is_superadmin=user.is_superadmin,
+            division_id=access.division_id,
+            ip=client_ip(),
+        )
+        return
+
+    session.pop(SESSION_WORKSPACE_MODE, None)
+    g.ctx = admin_probe
+
+
+def default_home_url(user: User | None = None) -> str:
+    """Стартовая страница для текущего пользователя или сразу после входа."""
+    if user is None:
+        current = ctx()
+        if current.organization_id is None:
+            return url_for("main.no_organization")
+        if current.is_own_curator_mode:
+            return url_for("main.curator_workspace")
+        if current.role is Role.ADMIN and not current.is_acting:
+            return url_for("admin.index")
+        return url_for("main.dashboard")
+
+    session_db = db()
+    org_id = session.get(SESSION_ORG)
+    access = auth_service.resolve_access(
+        session_db, user, org_id if isinstance(org_id, int) else None
+    )
+    if access is None:
+        for candidate in auth_service.available_organizations(session_db, user):
+            access = auth_service.resolve_access(session_db, user, candidate.id)
+            if access is not None:
+                break
+    if access is None:
+        return url_for("main.no_organization")
+    if access.role is Role.ADMIN:
+        return url_for("admin.index")
+    return url_for("main.dashboard")
 
 
 def require_user() -> User:

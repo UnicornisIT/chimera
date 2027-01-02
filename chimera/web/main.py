@@ -19,20 +19,25 @@ from flask import (
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from chimera.core.access import resolve_object_scope
 from chimera.core.config import ConfigError
-from chimera.core.permissions import Role
+from chimera.core.context import ServiceError
+from chimera.core.permissions import Permission, Role, WorkspaceMode
 from chimera.services import auth as auth_service
 from chimera.services import dashboard as dashboard_service
 from chimera.services import impersonation
+from chimera.services import workspace as workspace_service
 from chimera.web.context import (
     SESSION_ACT_AS,
     SESSION_ORG,
+    SESSION_WORKSPACE_MODE,
     ctx,
     current_terms,
     database,
     db,
     form_int,
     login_required,
+    permission_required,
     require_user,
     state,
 )
@@ -57,6 +62,53 @@ def dashboard() -> Any:
     return render_template("dashboard.html", cards=cards)
 
 
+@bp.get("/curator")
+@permission_required(Permission.STUDENTS_EDIT)
+def curator_workspace() -> Any:
+    current = ctx()
+    summary = workspace_service.own_curator_summary(current)
+    scope = resolve_object_scope(current, assigned_group_ids=summary.assigned_group_ids)
+    cards = dashboard_service.module_cards(current, current_terms())
+    return render_template(
+        "curator/workspace.html",
+        summary=summary,
+        scope=scope,
+        cards=cards,
+    )
+
+
+@bp.post("/workspace/curator")
+@login_required
+def enter_curator_workspace() -> Any:
+    current = ctx()
+    try:
+        workspace_service.enter_own_curator(current)
+    except ServiceError as exc:
+        db().rollback()
+        flash(str(exc), "error")
+        return redirect(url_for("admin.index"))
+    db().commit()
+    session[SESSION_WORKSPACE_MODE] = WorkspaceMode.OWN_CURATOR.value
+    flash("Вы перешли в собственное рабочее место куратора.", "info")
+    return redirect(url_for("main.curator_workspace"))
+
+
+@bp.post("/workspace/admin")
+@login_required
+def return_to_admin_workspace() -> Any:
+    current = ctx()
+    try:
+        workspace_service.exit_own_curator(current)
+    except ServiceError as exc:
+        db().rollback()
+        flash(str(exc), "error")
+        return redirect(url_for("main.dashboard"))
+    db().commit()
+    session.pop(SESSION_WORKSPACE_MODE, None)
+    flash("Вы вернулись в панель администратора.", "success")
+    return redirect(url_for("admin.index"))
+
+
 @bp.get("/about")
 @login_required
 def about() -> Any:
@@ -77,17 +129,22 @@ def no_organization() -> Any:
 def switch_organization() -> Any:
     user = require_user()
     target = form_int("organization_id")
-    if auth_service.resolve_access(db(), user, target) is None:
+    new_access = auth_service.resolve_access(db(), user, target)
+    if new_access is None:
         abort(403)
-    if ctx().is_acting:
+    current = ctx()
+    if current.is_acting:
         acting = impersonation.ActAs.from_session(session.get(SESSION_ACT_AS))
         if acting is not None:
-            impersonation.stop(ctx(), acting)
+            impersonation.stop(current, acting)
         session.pop(SESSION_ACT_AS, None)
+    if current.is_own_curator_mode:
+        workspace_service.exit_own_curator(current)
+        session.pop(SESSION_WORKSPACE_MODE, None)
     from chimera.core import audit
 
     audit.record(
-        ctx(),
+        current,
         "organization.switched",
         entity_type="Organization",
         entity_id=target,
@@ -95,6 +152,8 @@ def switch_organization() -> Any:
     )
     db().commit()
     session[SESSION_ORG] = target
+    if new_access.role is Role.ADMIN:
+        return redirect(url_for("admin.index"))
     return redirect(url_for("main.dashboard"))
 
 
@@ -110,4 +169,4 @@ def stop_acting() -> Any:
     session.pop(SESSION_ACT_AS, None)
     flash("Вы вернулись в роль администратора.", "success")
     target = request.form.get("next")
-    return redirect(url_for("admin.act_as") if target == "admin" else url_for("main.dashboard"))
+    return redirect(url_for("admin.act_as") if target == "admin" else url_for("admin.index"))
