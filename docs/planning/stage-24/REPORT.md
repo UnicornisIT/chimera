@@ -37,6 +37,7 @@
 6. **Тесты и документация**:
    - Добавлен [tests/test_admin_curator_workspace.py](../../../tests/test_admin_curator_workspace.py) (10 тестов).
    - Обновлён [tests/test_local_profile.py](../../../tests/test_local_profile.py) (ожидаемый редирект `admin` после входа → `/admin/`).
+   - Обновлён [scripts/check_installed_migrations.py](../../../scripts/check_installed_migrations.py) (`LOCAL_FIRST_RUN`: ожидаемый редирект `admin` после входа → `/admin/`).
    - Создан [docs/admin-curator-workspace.md](../../admin-curator-workspace.md), обновлены ссылки в [docs/security.md](../../security.md) и [docs/project-structure.md](../../project-structure.md).
 
 ## Выполненные проверки (PASS / FAIL)

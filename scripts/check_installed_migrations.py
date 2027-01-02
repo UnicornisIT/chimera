@@ -119,7 +119,7 @@ def probe():
             "password": password,
         }).encode()
         with opener.open(origin + "/login", body, timeout=10) as response:
-            assert response.url == origin + "/"
+            assert response.url == origin + "/admin/"
         print("PASS Desktop Local: первый запуск, настройка и вход по HTTP", flush=True)
     except Exception as error:
         print(f"FAIL Desktop Local: настройка или авторизация ({type(error).__name__})", flush=True)
