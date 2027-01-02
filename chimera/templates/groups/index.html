@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import table_hint with context %}
+{% block title %}Учебные группы{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1>Учебные группы</h1>
+        <p class="muted">Список групп в пределах вашей организации и области доступа</p>
+    </div>
+    <div class="page-actions">
+        {% if can_manage_any %}
+        <a class="btn" href="{{ url_for('main.groups_manage') }}">Управление группами</a>
+        {% endif %}
+    </div>
+</div>
+
+<form method="get" class="panel filter-bar" aria-label="Фильтры учебных групп">
+    <div class="form-field">
+        <label for="q">Название</label>
+        <input id="q" name="q" value="{{ query }}" maxlength="100" placeholder="Поиск по названию">
+    </div>
+    {% if divisions %}
+    <div class="form-field">
+        <label for="division_id">{{ t.division }}</label>
+        <select id="division_id" name="division_id">
+            <option value="">Все</option>
+            {% for d in divisions %}
+            <option value="{{ d.id }}"{% if selected_division == d.id %} selected{% endif %}>{{ d.name }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    {% endif %}
+    {% if programs %}
+    <div class="form-field">
+        <label for="program_id">{{ t.program }}</label>
+        <select id="program_id" name="program_id">
+            <option value="">Все</option>
+            {% for p in programs %}
+            <option value="{{ p.id }}"{% if selected_program == p.id %} selected{% endif %}>{{ p.code }} {{ p.name }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    {% endif %}
+    <div class="form-field">
+        <label for="status">Статус</label>
+        <select id="status" name="status">
+            <option value="active"{% if status == 'active' %} selected{% endif %}>Действующие</option>
+            <option value="archived"{% if status == 'archived' %} selected{% endif %}>Архивные</option>
+            <option value="all"{% if status == 'all' %} selected{% endif %}>Все</option>
+        </select>
+    </div>
+    <div class="form-actions">
+        <button type="submit" class="btn btn-secondary">Показать</button>
+        <a class="btn btn-secondary" href="{{ url_for('groups.index') }}">Сбросить</a>
+    </div>
+</form>
+
+<section class="panel" aria-labelledby="groups-list-title">
+    <h2 id="groups-list-title">Перечень групп</h2>
+    {% if rows %}
+    {{ table_hint() }}
+    <div class="table-wrap" role="region" aria-label="Учебные группы" tabindex="0">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th scope="col">Группа</th>
+                    <th scope="col">{{ t.division }}</th>
+                    <th scope="col">{{ t.program }}</th>
+                    <th scope="col">Курс</th>
+                    <th scope="col">Основной куратор</th>
+                    <th scope="col">Статус</th>
+                    <th scope="col">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                {% set g = row.group %}
+                <tr>
+                    <td class="nowrap">
+                        <a href="{{ url_for('groups.detail', group_id=g.id) }}"><strong>{{ g.name }}</strong></a>
+                        <div class="muted small">{{ g.admission_year }}–{{ g.graduation_year }}</div>
+                    </td>
+                    <td>{{ g.division.name }}</td>
+                    <td>
+                        <strong>{{ g.program.code }}</strong> {{ g.program.name }}
+                        {% if g.study_form %}<div class="muted small">{{ g.study_form.name }}</div>{% endif %}
+                    </td>
+                    <td class="nowrap">
+                        {{ row.effective_course }} курс
+                        {% if g.course_override is not none %}<div class="muted small">расчётный: {{ row.calculated_course }}</div>{% endif %}
+                    </td>
+                    <td>
+                        {% if row.active_curator %}
+                        {{ row.active_curator.curator.full_name }}
+                        <div class="muted small">с {{ row.active_curator.started_at.isoformat() }}</div>
+                        {% else %}
+                        <span class="muted">Не назначен</span>
+                        {% endif %}
+                    </td>
+                    <td class="nowrap">
+                        {% if g.is_archived %}
+                        <span class="badge badge-warning">архив</span>
+                        {% else %}
+                        <span class="badge badge-success">действующая</span>
+                        {% endif %}
+                    </td>
+                    <td class="nowrap">
+                        <a class="btn btn-secondary" href="{{ url_for('groups.detail', group_id=g.id) }}">Открыть</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p><strong>Учебные группы не найдены.</strong></p>
+        <p class="muted small">
+            {% if can_manage_any %}
+            Перейдите в раздел «Управление группами», чтобы создать первую группу.
+            {% else %}
+            Группы появятся здесь после назначения в пределах вашей области доступа.
+            {% endif %}
+        </p>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 from typing import Any
 
 import pytest
@@ -26,7 +27,15 @@ from chimera.core.db import Database
 from chimera.core.permissions import Role, SystemPermission, WorkspaceMode
 from chimera.core.security import hash_password
 from chimera.core.tenancy import bind_organization
-from chimera.models import Membership, User
+from chimera.models import (
+    AcademicProgram,
+    Division,
+    DivisionKind,
+    GroupCuratorAssignment,
+    Membership,
+    StudyGroup,
+    User,
+)
 from chimera.services import workspace as workspace_service
 from chimera.web import create_app
 from tests.conftest import PASSWORD, World, csrf, login, post
@@ -36,6 +45,34 @@ def _audit(database: Database, action: str) -> list[AuditLog]:
     with database.transaction() as s:
         return list(
             s.scalars(select(AuditLog).where(AuditLog.action == action).order_by(AuditLog.id))
+        )
+
+
+def _assign_group(database: Database, org_id: int, user_id: int, name: str = "СД-261") -> None:
+    with database.transaction() as s:
+        bind_organization(s, org_id)
+        div = Division(organization_id=org_id, kind=DivisionKind.DIVISION, name=f"Отд-{name}")
+        prog = AcademicProgram(organization_id=org_id, code=f"P-{name}", name=f"Программа {name}")
+        s.add_all([div, prog])
+        s.flush()
+        group = StudyGroup(
+            organization_id=org_id,
+            name=name,
+            division_id=div.id,
+            program_id=prog.id,
+            admission_year=2026,
+            graduation_year=2030,
+        )
+        s.add(group)
+        s.flush()
+        s.add(
+            GroupCuratorAssignment(
+                organization_id=org_id,
+                group_id=group.id,
+                curator_user_id=user_id,
+                is_primary=True,
+                started_at=date(2026, 9, 1),
+            )
         )
 
 
@@ -156,7 +193,15 @@ def test_direct_curator_url_blocked_for_non_curators(client: FlaskClient, world:
 def test_own_curator_switch_flow_audit_and_return(
     client: FlaskClient, database: Database, world: World
 ) -> None:
+    # Без закреплённых групп переход в собственное рабочее место куратора заблокирован.
     login(client, "root")
+    blocked_html = client.get("/admin/").get_data(as_text=True)
+    assert 'action="/workspace/curator"' not in blocked_html
+    post(client, "/workspace/curator", csrf_from="/admin/")
+    assert client.get("/curator").status_code == 403
+
+    # После назначения группы суперадмин может войти в собственное место куратора.
+    _assign_group(database, world.college.organization.id, world.superadmin.id, "СД-261")
     admin_html = client.get("/admin/").get_data(as_text=True)
     assert "Моё рабочее место куратора" in admin_html
     assert 'action="/workspace/curator"' in admin_html
@@ -173,7 +218,7 @@ def test_own_curator_switch_flow_audit_and_return(
     assert 'class="workspace-banner"' in cur_html
     assert 'class="role-banner"' not in cur_html
     assert "Вы работаете как:" not in cur_html
-    assert "За вами пока не закреплено ни одной учебной группы." in cur_html
+    assert "СД-261" in cur_html
     assert 'action="/workspace/admin"' in cur_html
     assert 'id="nav-management"' not in cur_html
     assert 'id="nav-system"' not in cur_html
@@ -269,6 +314,7 @@ def test_org_switch_exits_own_curator_and_redirects_by_role(
     bind_organization(session, uni.id)
     session.add(Membership(user_id=admin.id, organization_id=uni.id, role=Role.VIEWER))
     session.commit()
+    _assign_group(database, world.college.organization.id, admin.id, "СД-262")
 
     login(client, admin.username)
     post(client, "/workspace/curator", csrf_from="/admin/")
@@ -437,8 +483,10 @@ def test_object_access_contract_is_fail_closed(session: Session, world: World) -
     )
 
 
-def test_workspace_pages_preserve_strict_csp(client: FlaskClient, world: World) -> None:
-    _ = world
+def test_workspace_pages_preserve_strict_csp(
+    client: FlaskClient, database: Database, world: World
+) -> None:
+    _assign_group(database, world.college.organization.id, world.superadmin.id, "СД-263")
     login(client, "root")
     admin_resp = client.get("/admin/")
     assert admin_resp.status_code == 200

@@ -25,6 +25,7 @@ from chimera.core.context import FieldErrors, ServiceError
 from chimera.core.permissions import Permission, Role, WorkspaceMode
 from chimera.services import auth as auth_service
 from chimera.services import dashboard as dashboard_service
+from chimera.services import groups as groups_service
 from chimera.services import impersonation
 from chimera.services import organizations as org_service
 from chimera.services import permissions as permissions_service
@@ -72,25 +73,67 @@ def curator_workspace() -> Any:
     current = ctx()
     summary = workspace_service.own_curator_summary(current)
     scope = resolve_object_scope(current, assigned_group_ids=summary.assigned_group_ids)
+    assigned_groups = (
+        groups_service.list_groups(current, include_archived=True)
+        if summary.assigned_group_ids
+        else []
+    )
     cards = dashboard_service.module_cards(current, current_terms())
     return render_template(
         "curator/workspace.html",
         summary=summary,
+        assigned_groups=assigned_groups,
         scope=scope,
         cards=cards,
     )
 
 
-@bp.get("/groups/manage")
+@bp.route("/groups/manage", methods=["GET", "POST"])
 @any_permission_required(
     Permission.GROUPS_CREATE,
     Permission.GROUPS_EDIT,
     Permission.GROUPS_ASSIGN_CURATOR,
 )
 def groups_manage() -> Any:
+    from chimera.web.groups import _group_rows, group_form_choices, group_form_data
+
     current = ctx()
     access = permissions_service.group_management_access(current)
-    return render_template("groups/manage.html", access=access)
+    errors: dict[str, str] = {}
+    if request.method == "POST":
+        if not access.can_create:
+            abort(403)
+        try:
+            created = groups_service.create_group(current, group_form_data())
+        except ServiceError as exc:
+            db().rollback()
+            if isinstance(exc, FieldErrors):
+                errors = exc.errors
+            else:
+                flash(str(exc), "error")
+        else:
+            db().commit()
+            flash(f"Группа «{created.name}» создана.", "success")
+            return redirect(url_for("groups.detail", group_id=created.id))
+
+    visible_groups = (
+        groups_service.list_groups(current, include_archived=True)
+        if current.can_any(
+            Permission.GROUPS_VIEW_ALL,
+            Permission.GROUPS_VIEW_DIVISION,
+            Permission.GROUPS_VIEW_OWN,
+        )
+        else []
+    )
+    choices = group_form_choices(current) if access.can_create else {}
+    return render_template(
+        "groups/manage.html",
+        access=access,
+        rows=_group_rows(visible_groups),
+        form=request.form,
+        errors=errors,
+        **choices,
+    )
 
 
 @bp.route("/programs/manage", methods=["GET", "POST"])

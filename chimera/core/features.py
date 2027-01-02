@@ -51,8 +51,8 @@ _FEATURES = (
     Feature(
         "groups",
         "Группы и студенты",
-        FeatureStatus.PLANNED,
-        "Учебные группы, досье, контакты и история обучения.",
+        FeatureStatus.BETA,
+        "Учебные группы, история кураторов и переход к карточкам обучающихся.",
     ),
     Feature(
         "documents",

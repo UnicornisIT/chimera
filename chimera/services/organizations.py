@@ -248,10 +248,23 @@ def update_division(ctx: ServiceContext, division_id: int, data: DivisionData) -
 
 
 def delete_division(ctx: ServiceContext, division_id: int) -> None:
+    from chimera.models import StudyGroup
+
     ctx.require(Permission.ORG_MANAGE)
     division = get_division(ctx, division_id)
     if division.children:
         raise ServiceError("Сначала удалите или перенесите вложенные подразделения.")
+    has_groups = (
+        ctx.session.scalar(
+            select(StudyGroup.id).where(StudyGroup.division_id == division_id).limit(1)
+        )
+        is not None
+    )
+    if has_groups:
+        raise ServiceError(
+            "Нельзя удалить подразделение, к которому привязаны учебные группы. "
+            "Деактивируйте его вместо удаления."
+        )
     before = audit.snapshot(division)
     ctx.session.delete(division)
     ctx.session.flush()
