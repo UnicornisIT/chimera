@@ -349,11 +349,11 @@ def test_migration_0002_roundtrip_and_constraints(tmp_path: Path) -> None:
             cfg.attributes["connection"] = conn
             command.upgrade(cfg, "0001")
             assert schema_state(db.engine, url).current == "0001"
-            command.upgrade(cfg, "head")
+            command.upgrade(cfg, "0002")
             assert schema_state(db.engine, url).current == "0002"
             command.downgrade(cfg, "0001")
             assert schema_state(db.engine, url).current == "0001"
-            command.upgrade(cfg, "head")
+            command.upgrade(cfg, "0002")
             assert schema_state(db.engine, url).current == "0002"
 
         with db.transaction() as s:

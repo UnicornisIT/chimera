@@ -7,11 +7,19 @@ from typing import Any
 from flask import current_app, flash, redirect, render_template, request, session, url_for
 
 from chimera.core.context import FieldErrors, ServiceError
-from chimera.core.permissions import ACTABLE_ROLES, ROLE_DESCRIPTIONS, Permission, Role
+from chimera.core.permissions import (
+    ACTABLE_ROLES,
+    DELEGABLE_ROLES,
+    MANAGEABLE_PERMISSION_SPECS,
+    ROLE_DESCRIPTIONS,
+    Permission,
+    Role,
+)
 from chimera.core.security import is_oidc_only_password
 from chimera.services import impersonation
 from chimera.services import oidc as oidc_service
 from chimera.services import organizations as org_service
+from chimera.services import permissions as permissions_service
 from chimera.services import users as users_service
 from chimera.web.admin import bp
 from chimera.web.context import (
@@ -123,6 +131,13 @@ def user_edit(membership_id: int) -> Any:
             flash("Изменения сохранены.", "success")
             return redirect(url_for("admin.users"))
     settings = current_app.extensions["chimera.settings"]
+    member_permissions = (
+        permissions_service.get_member_permissions(current, membership_id)
+        if current.can(Permission.PERMISSIONS_MANAGE)
+        and membership.role in DELEGABLE_ROLES
+        and membership.user_id != current.user_id
+        else None
+    )
     return render_template(
         "admin/user_edit.html",
         membership=membership,
@@ -135,6 +150,8 @@ def user_edit(membership_id: int) -> Any:
         is_target_oidc_only=is_oidc_only_password(membership.user.password_hash),
         roles=list(Role),
         divisions=org_service.list_divisions(current, include_inactive=False),
+        member_permissions=member_permissions,
+        permission_specs=MANAGEABLE_PERMISSION_SPECS,
     )
 
 

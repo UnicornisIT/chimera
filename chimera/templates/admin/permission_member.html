@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "_ui_macros.html" import csrf_field, table_hint with context %}
+{% block title %}Разрешения: {{ view.membership.user.full_name }}{% endblock %}
+{% block content %}
+{% set m = view.membership %}
+<div class="page-header">
+    <div>
+        <h1>{{ m.user.full_name }}</h1>
+        <p class="muted">{{ role_labels[m.role] }}{% if m.division %} · {{ m.division.name }}{% endif %}</p>
+    </div>
+    <div class="page-actions">
+        <a class="btn btn-secondary" href="{{ url_for('admin.user_edit', membership_id=m.id) }}">Карточка сотрудника</a>
+        <a class="btn btn-secondary" href="{{ url_for('admin.permissions') }}">К матрице прав</a>
+    </div>
+</div>
+
+{% if view.is_self %}
+<div class="flash-message warning" role="status">Нельзя изменять собственную матрицу разрешений.</div>
+{% elif not view.is_configurable %}
+<div class="flash-message info" role="status">Индивидуальная настройка делегируемых разрешений недоступна для роли «{{ role_labels[m.role] }}». Доступ наблюдателя и старосты к чувствительным данным запрещён постоянно.</div>
+{% endif %}
+
+<section class="panel" aria-labelledby="member-matrix-title">
+    <h2 id="member-matrix-title">Индивидуальные переопределения</h2>
+    <p class="muted small">Выберите «По роли», чтобы следовать общей политике организации, либо явно разрешите или запретите конкретное действие. Изменения вступают в силу немедленно и записываются в журнал аудита.</p>
+    <form method="post">
+        {{ csrf_field() }}
+        {{ table_hint() }}
+        <div class="table-wrap" role="region" aria-label="Индивидуальные разрешения сотрудника" tabindex="0">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Разрешение</th>
+                        <th scope="col">По роли</th>
+                        <th scope="col">Режим</th>
+                        <th scope="col">Итог</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for spec in specs %}
+                    {% set role_allowed = view.role_grants[spec.permission] %}
+                    {% set current_mode = view.override_modes[spec.permission] %}
+                    {% set effective = spec.permission in view.effective_permissions %}
+                    {% set field_name = 'mode:' ~ spec.permission.value %}
+                    <tr>
+                        <td>
+                            <div class="permission-name">{{ spec.title }}</div>
+                            <div class="permission-desc">{{ spec.description }}</div>
+                        </td>
+                        <td class="nowrap">
+                            {% if role_allowed %}
+                            <span class="badge badge-success">Разрешено</span>
+                            {% else %}
+                            <span class="badge">Запрещено</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <label class="sr-only" for="{{ field_name }}">Режим для «{{ spec.title }}»</label>
+                            <select id="{{ field_name }}" name="{{ field_name }}"{% if not view.is_configurable %} disabled{% endif %}>
+                                <option value="{{ override_modes.INHERIT.value }}"{% if current_mode == override_modes.INHERIT %} selected{% endif %}>По роли</option>
+                                <option value="{{ override_modes.GRANT.value }}"{% if current_mode == override_modes.GRANT %} selected{% endif %}>Разрешить</option>
+                                <option value="{{ override_modes.DENY.value }}"{% if current_mode == override_modes.DENY %} selected{% endif %}>Запретить</option>
+                            </select>
+                        </td>
+                        <td class="nowrap">
+                            {% if effective %}
+                            <span class="badge badge-success">Действует</span>
+                            {% else %}
+                            <span class="badge">Недоступно</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if view.is_configurable %}
+        <div class="form-actions">
+            <button type="submit" class="btn">Сохранить разрешения</button>
+        </div>
+        {% endif %}
+    </form>
+</section>
+{% endblock %}

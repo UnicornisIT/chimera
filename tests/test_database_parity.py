@@ -92,7 +92,7 @@ def _run_pg_admin(database_url: str, statements: list[sql.Composed]) -> None:
 
 def test_parity_schema_head_and_roundtrip(database: Database, tmp_path: Path) -> None:
     state = schema_state(database.engine, database.url)
-    assert state.up_to_date and state.current == "0002"
+    assert state.up_to_date and state.current == "0003"
     with database.engine.connect() as conn:
         diff = compare_metadata(
             MigrationContext.configure(conn, opts={"compare_type": True}),

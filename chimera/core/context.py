@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 
 from chimera.core.permissions import (
+    SENSITIVE_FORBIDDEN_ROLES,
+    SENSITIVE_PERMISSIONS,
     Permission,
     Role,
     SystemPermission,
@@ -60,6 +62,7 @@ class ServiceContext:
         role: Role | None,
         real_role: Role | None = None,
         workspace_mode: WorkspaceMode | None = None,
+        permissions: frozenset[Permission] | None = None,
         **kwargs: object,
     ) -> ServiceContext:
         effective_real_role = real_role if real_role is not None else role
@@ -72,12 +75,15 @@ class ServiceContext:
                 resolved_mode = WorkspaceMode.STANDARD
         else:
             resolved_mode = workspace_mode
+        resolved_permissions = permissions_for(role) if permissions is None else permissions
+        if role in SENSITIVE_FORBIDDEN_ROLES:
+            resolved_permissions = resolved_permissions.difference(SENSITIVE_PERMISSIONS)
         return cls(
             session=session,
             role=role,
             real_role=effective_real_role,
             workspace_mode=resolved_mode,
-            permissions=permissions_for(role),
+            permissions=resolved_permissions,
             **kwargs,  # type: ignore[arg-type]
         )
 
@@ -101,9 +107,17 @@ class ServiceContext:
     def can(self, permission: Permission) -> bool:
         return permission in self.permissions
 
+    def can_any(self, *permissions: Permission) -> bool:
+        return any(permission in self.permissions for permission in permissions)
+
     def require(self, permission: Permission) -> None:
         if not self.can(permission):
             raise PermissionDenied(f"Недостаточно прав: {permission.value}")
+
+    def require_any(self, *permissions: Permission) -> None:
+        if not self.can_any(*permissions):
+            joined = ", ".join(permission.value for permission in permissions)
+            raise PermissionDenied(f"Недостаточно прав: требуется одно из {joined}")
 
     def can_system(self, permission: SystemPermission) -> bool:
         del permission  # все системные права пока принадлежат суперадмину

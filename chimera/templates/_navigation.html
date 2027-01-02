@@ -4,6 +4,7 @@
     ('admin.organizations', 'Организации', ctx.can(P.ORG_MANAGE), ('admin.organization_edit',)),
     ('admin.divisions', t.division.nom_pl ~ ' и ' ~ t.department.nom_pl|lower, ctx.can(P.ORG_MANAGE), ('admin.division_edit',)),
     ('admin.users', 'Пользователи', ctx.can(P.USERS_MANAGE), ('admin.user_new', 'admin.user_edit')),
+    ('admin.permissions', 'Права и разрешения', ctx.can(P.PERMISSIONS_MANAGE), ('admin.permission_member',)),
     ('admin.requests', 'Заявки', ctx.can(P.REQUESTS_APPROVE), ()),
     ('admin.audit', 'Журнал аудита', ctx.can(P.AUDIT_VIEW), ()),
     ('admin.act_as', 'Работать как…', ctx.can(P.ROLE_ACT_AS), ()),
@@ -54,6 +55,12 @@
         {% endif %}
         {% if ctx.can(P.STUDENTS_EDIT) %}
         <li>{{ nav_link('main.curator_workspace', 'Моё рабочее место куратора' if ctx.is_own_curator_mode else 'Рабочее место куратора', icon='groups') }}</li>
+        {% endif %}
+        {% if ctx.can_any(P.GROUPS_CREATE, P.GROUPS_EDIT, P.GROUPS_ASSIGN_CURATOR) %}
+        <li>{{ nav_link('main.groups_manage', 'Управление группами', icon='groups') }}</li>
+        {% endif %}
+        {% if ctx.can(P.PROGRAMS_MANAGE) %}
+        <li>{{ nav_link('main.programs_manage', 'Программы', icon='programs') }}</li>
         {% endif %}
         {{ nav_group('Управление', management, 'nav-management') }}
         {{ nav_group('Системные операции', system, 'nav-system') }}

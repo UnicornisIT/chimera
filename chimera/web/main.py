@@ -26,11 +26,13 @@ from chimera.core.permissions import Permission, Role, WorkspaceMode
 from chimera.services import auth as auth_service
 from chimera.services import dashboard as dashboard_service
 from chimera.services import impersonation
+from chimera.services import permissions as permissions_service
 from chimera.services import workspace as workspace_service
 from chimera.web.context import (
     SESSION_ACT_AS,
     SESSION_ORG,
     SESSION_WORKSPACE_MODE,
+    any_permission_required,
     ctx,
     current_terms,
     database,
@@ -75,6 +77,25 @@ def curator_workspace() -> Any:
         scope=scope,
         cards=cards,
     )
+
+
+@bp.get("/groups/manage")
+@any_permission_required(
+    Permission.GROUPS_CREATE,
+    Permission.GROUPS_EDIT,
+    Permission.GROUPS_ASSIGN_CURATOR,
+)
+def groups_manage() -> Any:
+    current = ctx()
+    access = permissions_service.group_management_access(current)
+    return render_template("groups/manage.html", access=access)
+
+
+@bp.get("/programs/manage")
+@permission_required(Permission.PROGRAMS_MANAGE)
+def programs_manage() -> Any:
+    permissions_service.program_management_access(ctx())
+    return render_template("programs/manage.html")
 
 
 @bp.post("/workspace/curator")

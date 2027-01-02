@@ -38,6 +38,7 @@ assert MIGRATIONS_DIR == site / "chimera" / "migrations"
 script = ScriptDirectory.from_config(alembic_config("sqlite:///unused.db"))
 assert script.get_revision("0001") is not None
 assert script.get_revision("0002") is not None
+assert script.get_revision("0003") is not None
 head = script.get_current_head()
 assert head is not None
 print("Пакет:", chimera.__file__)
@@ -223,6 +224,7 @@ def build_artifacts(work: Path) -> tuple[Path, Path, Path]:
         MIGRATIONS + "script.py.mako",
         MIGRATIONS + "versions/20261025_0001_initial_schema.py",
         MIGRATIONS + "versions/20270101_0002_oidc_identities.py",
+        MIGRATIONS + "versions/20270102_0003_flexible_permissions.py",
     } <= expected.keys()
     with tarfile.open(sdist) as archive:
         source = {}

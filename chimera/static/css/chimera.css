@@ -351,6 +351,41 @@ body:has(.confirm-dialog[open]) { overflow: hidden; }
   margin-top: var(--space-1);
 }
 
+.permission-matrix th:not(:first-child),
+.permission-matrix td:not(:first-child) {
+  text-align: center;
+  vertical-align: middle;
+}
+.permission-name {
+  font-weight: 600;
+}
+.permission-desc {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--font-small);
+}
+.permission-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  cursor: pointer;
+}
+.permission-check input {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+}
+.permission-summary-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding: 0;
+  list-style: none;
+}
+
 @media print {
   .desktop-update-notice { display: none; }
 }
